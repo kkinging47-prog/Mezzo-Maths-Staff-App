@@ -93,7 +93,7 @@ function pdfForReports(rows: ReportDraft[], schoolName: string) {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(18, 53, 111);
     doc.text('ASSESSMENT DETAILS', 20, 126);
     doc.setFontSize(8); doc.text('MAXIMUM', 151, 126); doc.text('SCORED', 181, 126, { align: 'right' });
-    let y = 141;
+    let y = 140;
     [
       ['Classwork (4 × 10)', '40', row.class_scores.map(marksNumber).join(' + ')],
       ['Homework (4 × 10)', '40', row.homework_scores.map(marksNumber).join(' + ')],
@@ -103,7 +103,7 @@ function pdfForReports(rows: ReportDraft[], schoolName: string) {
       doc.text(label, 20, y); doc.setFontSize(9); doc.text(max, 153, y);
       doc.text(scored, 190, y, { align: 'right' });
       doc.setDrawColor(237, 241, 248); doc.line(20, y + 4, 190, y + 4);
-      y += 16;
+      y += 14;
     });
 
     const highlight = (title: string, raw: string, fill: [number,number,number], top: number) => {
@@ -111,23 +111,32 @@ function pdfForReports(rows: ReportDraft[], schoolName: string) {
       doc.setFont('helvetica', 'bold'); doc.setTextColor(25, 36, 58); doc.setFontSize(10);
       doc.text(title, 21, top + 10); doc.text(raw, 189, top + 10, { align: 'right' });
     };
-    highlight('Continuous Assessment (raw)', `${marks(scores.raw)} / 120`, [248, 250, 253], 188);
-    highlight('Continuous Assessment (scaled)', `${marks(scores.classOutOf50)} / 50`, [231, 244, 245], 207);
-    highlight('Examination (raw)', `${marks(Number(row.exam_score))} / 100`, [248, 250, 253], 226);
-    highlight('Examination (scaled)', `${marks(scores.examOutOf50)} / 50`, [231, 244, 245], 245);
+    highlight('Continuous Assessment (raw)', `${marks(scores.raw)} / 120`, [248, 250, 253], 177);
+    highlight('Continuous Assessment (scaled)', `${marks(scores.classOutOf50)} / 50`, [231, 244, 245], 194);
+    highlight('Examination (raw)', `${marks(Number(row.exam_score))} / 100`, [248, 250, 253], 211);
+    highlight('Examination (scaled)', `${marks(scores.examOutOf50)} / 50`, [231, 244, 245], 228);
 
-    doc.setFillColor(18, 53, 111); doc.roundedRect(16, 265, 178, 19, 2, 2, 'F');
+    doc.setDrawColor(215, 226, 241); doc.roundedRect(16, 247, 178, 17, 2, 2);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(93, 108, 128);
+    doc.text('TEACHER REMARKS', 20, 252);
+    const remarks = doc.splitTextToSize(row.remarks.trim() || 'No remarks recorded.', 168);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(38, 52, 69);
+    doc.text(remarks.slice(0, 2), 20, 257);
+
+    doc.setFillColor(18, 53, 111); doc.roundedRect(16, 268, 178, 18, 2, 2, 'F');
     doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-    doc.text('FINAL SCORE', 22, 277);
-    doc.text(`${marks(scores.total)} / 100    GRADE ${scores.grade}`, 187, 277, { align: 'right' });
+    doc.text('FINAL SCORE', 22, 279);
+    doc.text(`${marks(scores.total)} / 100    GRADE ${scores.grade}`, 187, 279, { align: 'right' });
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(93, 108, 128);
+    doc.text('A: 80-100   B: 70-79.99   C: 60-69.99   D: 50-59.99   E: below 50', 105, 292, { align: 'center' });
 
-    // Remarks are printed on a separate continuation page if present, to avoid clipping.
-    if (row.remarks.trim()) {
-      doc.addPage(); doc.setTextColor(18, 53, 111); doc.setFontSize(14);
-      doc.text(`Student remarks: ${row.student_name}`, 16, 25);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(38, 52, 69);
-      const lines = doc.splitTextToSize(row.remarks.trim(), 175);
-      doc.text(lines.slice(0, 120), 16, 40);
+    // Keep the entire teacher comment, even when it exceeds the summary space.
+    if (remarks.length > 2) {
+      doc.addPage();
+      doc.setTextColor(18, 53, 111); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+      doc.text(`Teacher remarks — ${row.student_name}`, 16, 24);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(38, 52, 69);
+      doc.text(remarks.slice(2, 65), 16, 39);
     }
   });
   const safe = rows.length === 1 ? cleanName(rows[0].student_name) : `Batch_${rows.length}_students`;
