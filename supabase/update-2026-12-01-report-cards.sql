@@ -68,7 +68,7 @@ with check (
   and (
     exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'admin')
     or exists (select 1 from public.staff_school_assignments a
-               where a.staff_id = (select auth.uid()) and a.school_id = school_id)
+               where a.staff_id = (select auth.uid()) and a.school_id = student_report_cards.school_id)
   )
 );
 
@@ -88,7 +88,7 @@ with check (
   and (
     exists (select 1 from public.profiles p where p.id = (select auth.uid()) and p.role = 'admin')
     or exists (select 1 from public.staff_school_assignments a
-               where a.staff_id = (select auth.uid()) and a.school_id = school_id)
+               where a.staff_id = (select auth.uid()) and a.school_id = student_report_cards.school_id)
   )
 );
 
