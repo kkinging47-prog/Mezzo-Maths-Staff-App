@@ -32,6 +32,7 @@ import { WorkbookOrders } from './pages/WorkbookOrders';
 import { StaffDetails } from './pages/StaffDetails';
 import { BirthdayCards } from './pages/BirthdayCards';
 import { ReportSummary } from './pages/ReportSummary';
+import { ReportCards } from './pages/ReportCards';
 import { AdminDocuments } from './pages/AdminDocuments';
 import { AdminSettings } from './pages/AdminSettings';
 import { Admin } from './pages/Admin';
@@ -53,6 +54,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/attendance" element={<Attendance />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/reports" element={<WeeklyReport />} />
+            <Route path="/report-cards" element={<ReportCards />} />
             <Route path="/timetable" element={<Timetable />} />
             <Route path="/supervisor-report" element={<SupervisorReport />} />
             <Route path="/marketing" element={<Marketing />} />
