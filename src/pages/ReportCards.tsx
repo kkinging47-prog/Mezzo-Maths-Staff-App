@@ -1,0 +1,415 @@
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
+import jsPDF from 'jspdf';
+import * as XLSX from 'xlsx';
+import { useAuth } from '../lib/auth';
+import { supabase } from '../lib/supabase';
+import { mezzoLogoDataUrl } from '../lib/branding';
+import {
+  ReportDraft, SavedReport, assessmentFields, calculateReport, emptyReport,
+  reportPayload, sameReport, toDraft, validateReport,
+} from '../lib/reportCards';
+
+type SchoolOption = { id: string; name: string };
+type Notice = { type: 'error' | 'success' | 'info'; text: string };
+
+const headers = [
+  'Student Name', 'Class', 'Subject',
+  'Classwork 1', 'Classwork 2', 'Classwork 3', 'Classwork 4',
+  'Homework 1', 'Homework 2', 'Homework 3', 'Homework 4',
+  'Class Test 1', 'Class Test 2', 'Exam Score', 'Remarks',
+  'Continuous Raw /120', 'Continuous /50', 'Exam /50', 'Final /100', 'Grade',
+];
+const marks = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 0 });
+const cleanName = (value: string) => value.replace(/[^a-z0-9-_]+/gi, '_').slice(0, 70);
+
+function downloadTemplate() {
+  const book = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([headers]);
+  sheet['!cols'] = headers.map((header, i) => ({ wch: i <= 2 ? 23 : i === 14 ? 32 : 16 }));
+  for (let row = 2; row <= 101; row += 1) {
+    const make = (column: string, formula: string) => { sheet[`${column}${row}`] = { t: 'n', f: formula }; };
+    make('P', `IF(COUNT(D${row}:N${row})<11,"",SUM(D${row}:M${row}))`);
+    make('Q', `IF(P${row}="","",ROUND(P${row}/120*50,2))`);
+    make('R', `IF(N${row}="","",ROUND(N${row}/2,2))`);
+    make('S', `IF(OR(Q${row}="",R${row}=""),"",ROUND(Q${row}+R${row},2))`);
+    sheet[`T${row}`] = { t: 's', f: `IF(S${row}="","",IF(S${row}>=80,"A",IF(S${row}>=70,"B",IF(S${row}>=60,"C",IF(S${row}>=50,"D","E")))))` };
+  }
+  sheet['!ref'] = 'A1:T101';
+  XLSX.utils.book_append_sheet(book, sheet, 'Scores');
+  const instructions = [
+    ['MEZZO MATHS — REPORT CARD EXCEL TEMPLATE'],
+    ['1. Select School, Academic Year and Term on the Report Cards page before importing.'],
+    ['2. Each Scores sheet row represents one student and one subject. Subject can be Mathematics or another subject.'],
+    ['3. Fill Student Name, Class, Subject (A-C), score columns D-N and optional Remarks (O).'],
+    ['4. Classwork 1-4: each 0-10. Homework 1-4: each 0-10. Class Test 1-2: each 0-20.'],
+    ['5. Exam Score is 0-100. Enter zero for missed assessments, not blanks.'],
+    ['6. Columns P-T are formula previews; do not type in or change those columns.'],
+    ['7. Continuous assessment is 120 raw marks scaled to 50; exam is scaled from 100 to 50.'],
+    ['8. Final marks = Continuous/50 + Exam/50. Grades: A 80+, B 70+, C 60+, D 50+, E below 50.'],
+    ['9. Save as .xlsx, upload to the Report Cards page, review the preview, then click Save Imported Records.'],
+    ['10. Maximum 100 students per uploaded file. Keep students’ information private.'],
+  ];
+  const guide = XLSX.utils.aoa_to_sheet(instructions);
+  guide['!cols'] = [{ wch: 115 }];
+  XLSX.utils.book_append_sheet(book, guide, 'Instructions');
+  XLSX.writeFile(book, 'Mezzo_Maths_Report_Card_Template.xlsx');
+}
+
+function pdfForReports(rows: ReportDraft[], schoolName: string) {
+  if (!rows.length) return;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const width = 210;
+  rows.forEach((row, index) => {
+    if (index) doc.addPage();
+    const scores = calculateReport(row);
+    if (!scores) return;
+    doc.setFillColor(18, 53, 111);
+    doc.rect(0, 0, width, 51, 'F');
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(16, 9, 32, 32, 3, 3, 'F');
+    try { doc.addImage(mezzoLogoDataUrl, 'JPEG', 18, 11, 28, 28); } catch {}
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
+    doc.text('MEZZO HOUSE LIMITED', 55, 21);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    doc.text('STUDENT PERFORMANCE REPORT CARD', 55, 30);
+    doc.setFontSize(9); doc.text('Mezzo Maths • Accra, Ghana', 55, 37);
+
+    const field = (label: string, value: string, x: number, y: number) => {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(93, 108, 128);
+      doc.text(label.toUpperCase(), x, y);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(25, 36, 58);
+      doc.text(doc.splitTextToSize(value || '-', x === 16 ? 84 : 75).slice(0, 2), x, y + 6);
+    };
+    field('School', schoolName, 16, 62);
+    field('Student', row.student_name, 111, 62);
+    field('Class', row.class_name, 16, 80);
+    field('Subject', row.subject, 111, 80);
+    field('Academic Year', row.academic_year, 16, 98);
+    field('Term', row.term, 111, 98);
+    doc.setDrawColor(215, 226, 241); doc.line(16, 110, 194, 110);
+
+    doc.setFillColor(234, 242, 252); doc.roundedRect(16, 118, 178, 12, 2, 2, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(18, 53, 111);
+    doc.text('ASSESSMENT DETAILS', 20, 126);
+    doc.setFontSize(8); doc.text('MAXIMUM', 151, 126); doc.text('SCORED', 181, 126, { align: 'right' });
+    let y = 141;
+    [
+      ['Classwork (4 × 10)', '40', row.class_scores.map(marksNumber).join(' + ')],
+      ['Homework (4 × 10)', '40', row.homework_scores.map(marksNumber).join(' + ')],
+      ['Class tests (2 × 20)', '40', row.test_scores.map(marksNumber).join(' + ')],
+    ].forEach(([label, max, scored]) => {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(34, 46, 64);
+      doc.text(label, 20, y); doc.setFontSize(9); doc.text(max, 153, y);
+      doc.text(scored, 190, y, { align: 'right' });
+      doc.setDrawColor(237, 241, 248); doc.line(20, y + 4, 190, y + 4);
+      y += 16;
+    });
+
+    const highlight = (title: string, raw: string, fill: [number,number,number], top: number) => {
+      doc.setFillColor(...fill); doc.roundedRect(16, top, 178, 16, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(25, 36, 58); doc.setFontSize(10);
+      doc.text(title, 21, top + 10); doc.text(raw, 189, top + 10, { align: 'right' });
+    };
+    highlight('Continuous Assessment (raw)', `${marks(scores.raw)} / 120`, [248, 250, 253], 188);
+    highlight('Continuous Assessment (scaled)', `${marks(scores.classOutOf50)} / 50`, [231, 244, 245], 207);
+    highlight('Examination (raw)', `${marks(Number(row.exam_score))} / 100`, [248, 250, 253], 226);
+    highlight('Examination (scaled)', `${marks(scores.examOutOf50)} / 50`, [231, 244, 245], 245);
+
+    doc.setFillColor(18, 53, 111); doc.roundedRect(16, 265, 178, 19, 2, 2, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
+    doc.text('FINAL SCORE', 22, 277);
+    doc.text(`${marks(scores.total)} / 100    GRADE ${scores.grade}`, 187, 277, { align: 'right' });
+
+    // Remarks are printed on a separate continuation page if present, to avoid clipping.
+    if (row.remarks.trim()) {
+      doc.addPage(); doc.setTextColor(18, 53, 111); doc.setFontSize(14);
+      doc.text(`Student remarks: ${row.student_name}`, 16, 25);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(38, 52, 69);
+      const lines = doc.splitTextToSize(row.remarks.trim(), 175);
+      doc.text(lines.slice(0, 120), 16, 40);
+    }
+  });
+  const safe = rows.length === 1 ? cleanName(rows[0].student_name) : `Batch_${rows.length}_students`;
+  doc.save(`Mezzo_Report_Card_${safe}.pdf`);
+}
+
+function marksNumber(value: string) { return marks(Number(value)); }
+
+export function ReportCards() {
+  const { profile } = useAuth();
+  const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [schoolId, setSchoolId] = useState('');
+  const [academicYear, setAcademicYear] = useState('2026/2027');
+  const [term, setTerm] = useState('Term 1');
+  const [draft, setDraft] = useState<ReportDraft>(emptyReport());
+  const [saved, setSaved] = useState<SavedReport[]>([]);
+  const [imported, setImported] = useState<ReportDraft[]>([]);
+  const [filter, setFilter] = useState('');
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showForm, setShowForm] = useState(true);
+
+  const activeSchool = useMemo(() => schools.find(s => s.id === schoolId), [schools, schoolId]);
+  const current = calculateReport(draft);
+  const filtered = useMemo(() => saved.filter(row =>
+    row.school_id === schoolId && row.academic_year === academicYear && row.term === term &&
+    `${row.student_name} ${row.class_name} ${row.subject}`.toLowerCase().includes(filter.toLowerCase())
+  ), [saved, schoolId, academicYear, term, filter]);
+
+  async function refreshSaved() {
+    if (!profile) return;
+    const { data, error } = await supabase.from('student_report_cards')
+      .select('*').order('updated_at', { ascending: false }).limit(800);
+    if (error) { setNotice({ type: 'error', text: `Could not load report cards: ${error.message}. Run the Report Cards database SQL setup first.` }); return; }
+    setSaved((data || []) as SavedReport[]);
+  }
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    async function initial() {
+      const isAdmin = profile?.role === 'admin';
+      const query = isAdmin
+        ? supabase.from('schools').select('id,name').order('name')
+        : supabase.from('staff_school_assignments').select('schools(id,name)').eq('staff_id', profile!.id);
+      const [{ data, error }, { data: settings }] = await Promise.all([
+        query,
+        supabase.from('company_settings').select('key,value').in('key', ['current_academic_year','current_term']),
+      ]);
+      if (!active) return;
+      if (error) setNotice({ type: 'error', text: error.message });
+      const rows: SchoolOption[] = isAdmin ? (data || []) as SchoolOption[] :
+        (data || []).map((r: any) => Array.isArray(r.schools) ? r.schools[0] : r.schools).filter(Boolean);
+      const year = settings?.find((r: any) => r.key === 'current_academic_year')?.value || '2026/2027';
+      const termValue = settings?.find((r: any) => r.key === 'current_term')?.value || 'Term 1';
+      setSchools(rows); setAcademicYear(year); setTerm(termValue);
+      setSchoolId(prev => prev || rows[0]?.id || '');
+      setDraft(prev => ({ ...prev, school_id: prev.school_id || rows[0]?.id || '', academic_year: year, term: termValue }));
+    }
+    initial();
+    refreshSaved();
+    return () => { active = false; };
+  }, [profile?.id, profile?.role]);
+
+  function changeScope(id: string, year: string, nextTerm: string) {
+    setSchoolId(id); setAcademicYear(year); setTerm(nextTerm);
+    setDraft(emptyReport(id, year, nextTerm));
+    setImported([]); setShowForm(true);
+  }
+
+  function editScore(group: 'class_scores' | 'homework_scores' | 'test_scores', index: number, value: string) {
+    setDraft(prev => ({ ...prev, [group]: prev[group].map((item, i) => i === index ? value : item) }));
+  }
+
+  async function saveManual(event: FormEvent) {
+    event.preventDefault();
+    if (!profile) return;
+    const validation = validateReport(draft);
+    if (validation) { setNotice({ type: 'error', text: validation }); return; }
+    setBusy(true);
+    try {
+      const payload = reportPayload(draft, profile.id);
+      const duplicate = saved.find(row => sameReport(draft, row) && row.id !== draft.id);
+      if (duplicate) throw new Error('A saved report already exists for this student, subject, class and term. Edit that saved report instead.');
+      const { created_by, ...changes } = payload;
+      const response = draft.id
+        ? await supabase.from('student_report_cards').update({ ...changes, updated_at: new Date().toISOString() }).eq('id', draft.id)
+        : await supabase.from('student_report_cards').insert(payload);
+      if (response.error) throw response.error;
+      setNotice({ type: 'success', text: draft.id ? 'Student report updated.' : 'Student report saved.' });
+      setDraft(emptyReport(schoolId, academicYear, term));
+      await refreshSaved();
+    } catch (error: any) {
+      setNotice({ type: 'error', text: error.message || 'Unable to save this report.' });
+    } finally { setBusy(false); }
+  }
+
+  async function loadExcel(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    if (!schoolId) { setNotice({ type: 'error', text: 'Choose a school before uploading.' }); return; }
+    setBusy(true);
+    try {
+      const book = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const sheet = book.Sheets['Scores'] || book.Sheets[book.SheetNames[0]];
+      if (!sheet) throw new Error('The uploaded workbook has no score sheet.');
+      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+        .filter(row => String(row['Student Name'] ?? '').trim());
+      if (!rows.length) throw new Error('No student records found. Fill the Scores tab of the downloaded template.');
+      if (rows.length > 100) throw new Error('Upload up to 100 students per Excel file.');
+      const pending: ReportDraft[] = [];
+      for (let i = 0; i < rows.length; i += 1) {
+        const item = rows[i];
+        const score = (key: string) => String(item[key] ?? '').trim();
+        const row: ReportDraft = {
+          ...emptyReport(schoolId, academicYear, term),
+          student_name: score('Student Name'),
+          class_name: score('Class'),
+          subject: score('Subject') || 'Mathematics',
+          class_scores: Array.from({ length: 4 }, (_, n) => score(`Classwork ${n+1}`)),
+          homework_scores: Array.from({ length: 4 }, (_, n) => score(`Homework ${n+1}`)),
+          test_scores: Array.from({ length: 2 }, (_, n) => score(`Class Test ${n+1}`)),
+          exam_score: score('Exam Score'),
+          remarks: score('Remarks'),
+        };
+        const validation = validateReport(row);
+        if (validation) throw new Error(`Excel row ${i+2} (${row.student_name || 'unnamed student'}): ${validation}`);
+        if (pending.some(other => sameReport(row, other))) throw new Error(`Excel row ${i+2}: duplicate student/subject/class in upload.`);
+        pending.push(row);
+      }
+      setImported(pending);
+      setNotice({ type: 'success', text: `${pending.length} valid records imported for preview. Review the scores and click Save Imported Records.` });
+    } catch (error: any) {
+      setImported([]); setNotice({ type: 'error', text: error.message || 'Cannot read Excel file.' });
+    } finally { setBusy(false); }
+  }
+
+  async function saveImported() {
+    if (!profile || !imported.length) return;
+    setBusy(true);
+    let finished = 0;
+    try {
+      // Existing reports are updated rather than duplicated on a repeat import.
+      const newRows: ReturnType<typeof reportPayload>[] = [];
+      const updates: { id: string; draft: ReportDraft }[] = [];
+      for (const row of imported) {
+        const found = saved.find(item => sameReport(row, item));
+        if (found) updates.push({ id: found.id, draft: row });
+        else newRows.push(reportPayload(row, profile.id));
+      }
+      for (let i = 0; i < newRows.length; i += 25) {
+        const batch = newRows.slice(i, i + 25);
+        const { error } = await supabase.from('student_report_cards').insert(batch);
+        if (error) throw error;
+        finished += batch.length;
+      }
+      for (const record of updates) {
+        const { created_by, ...changes } = reportPayload(record.draft, profile.id);
+        const { error } = await supabase.from('student_report_cards').update({ ...changes, updated_at: new Date().toISOString() }).eq('id', record.id);
+        if (error) throw error;
+        finished += 1;
+      }
+      setNotice({ type: 'success', text: `${finished} records saved (${updates.length} updated, ${newRows.length} new).` });
+      setImported([]); await refreshSaved();
+    } catch (error: any) {
+      setNotice({ type: 'error', text: `${finished} records saved before the error: ${error.message || 'Upload failed'}. Refresh records before retrying.` });
+      await refreshSaved();
+    } finally { setBusy(false); }
+  }
+
+  function printRows(rows: (ReportDraft | SavedReport)[]) {
+    const valid: ReportDraft[] = rows.map(row => 'created_by' in row ? toDraft(row as SavedReport) : row as ReportDraft);
+    const problem = valid.find(validateReport);
+    if (problem) { setNotice({ type: 'error', text: validateReport(problem) }); return; }
+    pdfForReports(valid, activeSchool?.name || 'School');
+  }
+
+  function startEdit(row: SavedReport) {
+    setDraft(toDraft(row)); setImported([]); setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  return <section className="report-cards-page">
+    <div className="page-header"><div><h1>Report Card Generator</h1><p>Enter marks, upload an Excel sheet and prepare professional PDF report cards.</p></div>
+      <button className="primary" type="button" onClick={downloadTemplate}>Download Excel Template</button></div>
+    {notice && <div className={`status ${notice.type}`} role="alert">{notice.text}</div>}
+    <div className="panel form-grid">
+      <h2>School & term</h2>
+      <div className="report-scope-grid">
+        <label>School<select value={schoolId} onChange={e => changeScope(e.target.value, academicYear, term)}>
+          {schools.map(school => <option value={school.id} key={school.id}>{school.name}</option>)}</select></label>
+        <label>Academic Year<input value={academicYear} onChange={e => changeScope(schoolId, e.target.value, term)} /></label>
+        <label>Term<select value={term} onChange={e => changeScope(schoolId, academicYear, e.target.value)}>
+          <option>Term 1</option><option>Term 2</option><option>Term 3</option></select></label>
+      </div>
+      {!schools.length && <p className="status info">No school assigned. Ask your admin to assign a school before preparing report cards.</p>}
+    </div>
+
+    <div className="grid two report-methods">
+      <div className="panel">
+        <h2>Manual score entry</h2>
+        <p className="hint">One student and one subject at a time. All assessment slots are required; enter 0 when necessary.</p>
+        <button className="primary" type="button" onClick={() => setShowForm(v => !v)}>{showForm ? 'Hide manual form' : 'Show manual form'}</button>
+      </div>
+      <div className="panel form-grid">
+        <h2>Import from Excel</h2>
+        <p className="hint">Download the template, complete the Scores sheet and upload the .xlsx file. Each row is one student and subject.</p>
+        <label>Upload completed workbook<input type="file" accept=".xlsx,.xls" onChange={loadExcel} disabled={busy || !schools.length} /></label>
+        <span className="muted">Maximum 100 student rows per upload.</span>
+      </div>
+    </div>
+
+    {showForm && <form className="panel form-grid" onSubmit={saveManual}>
+      <div className="section-title-row"><h2>{draft.id ? 'Edit Report Card' : 'New Student Report Card'}</h2>
+        {draft.id && <button type="button" className="secondary" onClick={() => setDraft(emptyReport(schoolId, academicYear, term))}>Cancel Edit</button>}</div>
+      <div className="report-scope-grid">
+        <label>Student Full Name<input required value={draft.student_name} onChange={e => setDraft({ ...draft, student_name: e.target.value })} placeholder="Student full name" /></label>
+        <label>Class<input required value={draft.class_name} onChange={e => setDraft({ ...draft, class_name: e.target.value })} placeholder="e.g. Primary 5" /></label>
+        <label>Subject<input required value={draft.subject} onChange={e => setDraft({ ...draft, subject: e.target.value })} /></label>
+      </div>
+      {assessmentFields.map(group => <div key={group.key} className="report-score-group">
+        <h3>{group.title} <span className="hint">({group.count} scores, each out of {group.max})</span></h3>
+        <div className="report-score-inputs">
+          {Array.from({ length: group.count }, (_, i) =>
+            <label key={i}>{group.title} {i+1}
+              <input type="number" inputMode="decimal" step="0.01" min="0" max={group.max}
+                required value={draft[group.key][i] || ''}
+                onChange={e => editScore(group.key, i, e.target.value)} />
+            </label>
+          )}
+        </div>
+      </div>)}
+      <div className="report-scope-grid">
+        <label>Examination score (out of 100)<input required type="number" inputMode="decimal" step="0.01" min="0" max="100"
+          value={draft.exam_score} onChange={e => setDraft({ ...draft, exam_score: e.target.value })} /></label>
+        <label className="report-remarks">Teacher remarks (optional)<textarea value={draft.remarks}
+          onChange={e => setDraft({ ...draft, remarks: e.target.value })} placeholder="Comments on learning or progress" /></label>
+      </div>
+      <div className="report-totals">
+        <div><span>Continuous raw</span><strong>{current ? `${marks(current.raw)} / 120` : '— / 120'}</strong></div>
+        <div><span>Class score scaled</span><strong>{current ? `${marks(current.classOutOf50)} / 50` : '— / 50'}</strong></div>
+        <div><span>Exam scaled</span><strong>{current ? `${marks(current.examOutOf50)} / 50` : '— / 50'}</strong></div>
+        <div><span>Final score</span><strong>{current ? `${marks(current.total)} / 100` : '— / 100'}</strong></div>
+        <div><span>Grade</span><strong>{current?.grade || '—'}</strong></div>
+      </div>
+      <div className="button-row">
+        <button className="primary" disabled={busy || !schools.length}>{busy ? 'Saving...' : draft.id ? 'Update Report Card' : 'Save Report Card'}</button>
+        <button type="button" className="secondary" disabled={!current} onClick={() => printRows([draft])}>Preview / Download PDF</button>
+        <button type="button" className="secondary" onClick={() => setDraft(emptyReport(schoolId, academicYear, term))}>Clear Form</button>
+      </div>
+    </form>}
+
+    {imported.length > 0 && <div className="panel form-grid">
+      <div className="section-title-row"><div><h2>Excel Upload Preview</h2><p className="hint">{imported.length} validated records. Existing matching records will be updated.</p></div>
+        <div className="button-row"><button type="button" className="secondary" onClick={() => setImported([])}>Cancel Import</button>
+          <button type="button" className="primary" disabled={busy} onClick={saveImported}>{busy ? 'Saving...' : `Save ${imported.length} Imported Records`}</button></div></div>
+      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Subject</th><th>Class /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th></tr></thead><tbody>
+        {imported.map((row, i) => { const result = calculateReport(row)!; return <tr key={i}><td>{row.student_name}</td><td>{row.class_name}</td><td>{row.subject}</td><td>{marks(result.classOutOf50)}</td><td>{marks(result.examOutOf50)}</td><td><strong>{marks(result.total)}</strong></td><td>{result.grade}</td></tr>; })}
+      </tbody></table></div>
+    </div>}
+
+    <div className="panel form-grid">
+      <div className="section-title-row"><div><h2>Saved Student Reports</h2><p className="hint">Search, edit, or generate a PDF for any saved student. Only your reports and administrator-accessible records are shown.</p></div>
+        <button type="button" className="secondary" onClick={refreshSaved}>Refresh Records</button></div>
+      <div className="report-scope-grid">
+        <label>Search student / class / subject<input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search reports..." /></label>
+        <div className="report-count"><span>Reports in selected term</span><strong>{filtered.length}</strong></div>
+        <button type="button" className="primary" disabled={!filtered.length} onClick={() => printRows(filtered.slice(0, 100))}>Download {filtered.length > 100 ? 'First 100' : 'All'} as PDF</button>
+      </div>
+      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Subject</th><th>Coursework /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th><th>Actions</th></tr></thead><tbody>
+        {filtered.map(row => {
+          const score = calculateReport(toDraft(row));
+          return <tr key={row.id}><td><strong>{row.student_name}</strong></td><td>{row.class_name}</td><td>{row.subject}</td>
+            <td>{score ? marks(score.classOutOf50) : '-'}</td><td>{score ? marks(score.examOutOf50) : '-'}</td>
+            <td><strong>{score ? marks(score.total) : '-'}</strong></td><td>{score?.grade || '-'}</td>
+            <td><div className="button-row"><button className="secondary small-button" type="button" onClick={() => startEdit(row)}>Edit</button>
+              <button className="primary small-button" type="button" onClick={() => printRows([row])}>PDF</button></div></td></tr>;
+        })}
+      </tbody></table></div>
+      {!filtered.length && <div className="empty">No report cards found for this school, academic year and term.</div>}
+    </div>
+    <p className="hint">Grades: A = 80–100, B = 70–79.99, C = 60–69.99, D = 50–59.99, E = below 50. Report cards contain personal student data and should be shared only with authorised recipients.</p>
+  </section>;
+}
