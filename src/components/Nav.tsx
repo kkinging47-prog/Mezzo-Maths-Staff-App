@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { AlertTriangle, BarChart3, Bell, BookOpen, CalendarCheck, ClipboardCheck, Clock3, CreditCard, FileSearch, FileSignature, FileText, Gift, Home, Landmark, LogOut, Mail, MapPin, Megaphone, MessageSquare, Settings, ShieldCheck, UserCog, Users, Video, Wallet } from 'lucide-react';
+import { AlertTriangle, BarChart3, Bell, BookOpen, CalendarCheck, ClipboardCheck, Clock3, CreditCard, FileSearch, FileSignature, FileText, Gift, GraduationCap, Home, Landmark, LogOut, Mail, MapPin, Megaphone, MessageSquare, Settings, ShieldCheck, UserCog, Users, Video, Wallet } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { CompanyLogo } from './CompanyLogo';
@@ -46,6 +46,7 @@ export function Nav() {
         <NavLink to="/credit-union" className={itemClass}><CreditCard size={18}/> Credit Union</NavLink>
         <NavLink to="/profile" className={itemClass}><UserCog size={18}/> My Details</NavLink>
         <NavLink to="/reports" className={itemClass}><FileText size={18}/> Weekly Report</NavLink>
+        <NavLink to="/report-cards" className={itemClass}><GraduationCap size={18}/> Report Cards</NavLink>
         <NavLink to="/timetable" className={itemClass}><Clock3 size={18}/> Timetable</NavLink>
         <NavLink to="/marketing" className={itemClass}><Megaphone size={18}/> Marketing</NavLink>
         {(supervisor || isAdmin) && <NavLink to="/supervisor-report" className={itemClass}><ClipboardCheck size={18}/> Supervisor Report</NavLink>}
