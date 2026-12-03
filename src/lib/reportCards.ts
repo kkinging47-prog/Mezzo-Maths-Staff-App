@@ -16,6 +16,8 @@ export type ReportDraft = DraftScores & {
   school_id: string;
   student_name: string;
   class_name: string;
+  class_group: string;
+  student_ref: string;
   subject: string;
   academic_year: string;
   term: string;
@@ -28,6 +30,8 @@ export type SavedReport = {
   school_id: string;
   student_name: string;
   class_name: string;
+  class_group?: string | null;
+  student_ref?: string | null;
   subject: string;
   academic_year: string;
   term: string;
@@ -43,7 +47,7 @@ export type SavedReport = {
 export function emptyReport(schoolId = '', year = '2026/2027', term = 'Term 1'): ReportDraft {
   return {
     school_id: schoolId, academic_year: year, term,
-    student_name: '', class_name: '', subject: 'Mathematics', remarks: '',
+    student_name: '', class_name: '', class_group: '', student_ref: '', subject: 'Mezzo Maths', remarks: '',
     class_scores: Array(4).fill(''), homework_scores: Array(4).fill(''),
     test_scores: Array(2).fill(''), exam_score: '',
   };
@@ -52,7 +56,8 @@ export function emptyReport(schoolId = '', year = '2026/2027', term = 'Term 1'):
 export function toDraft(row: SavedReport): ReportDraft {
   return {
     id: row.id, school_id: row.school_id, student_name: row.student_name,
-    class_name: row.class_name, subject: row.subject, academic_year: row.academic_year,
+    class_name: row.class_name, class_group: row.class_group || '', student_ref: row.student_ref || '',
+    subject: 'Mezzo Maths', academic_year: row.academic_year,
     term: row.term, remarks: row.remarks || '',
     class_scores: (row.class_scores || []).map(String),
     homework_scores: (row.homework_scores || []).map(String),
@@ -71,7 +76,7 @@ export function validateReport(row: ReportDraft): string | null {
   if (!row.school_id) return 'Select the school first.';
   if (!row.student_name.trim()) return 'Enter the student name.';
   if (!row.class_name.trim()) return 'Enter the class.';
-  if (!row.subject.trim()) return 'Enter the subject.';
+  if (row.subject.trim() !== 'Mezzo Maths') return 'This generator is for Mezzo Maths reports only.';
   if (!row.academic_year.trim() || !row.term.trim()) return 'Enter academic year and term.';
   for (const group of assessmentFields) {
     const values = row[group.key];
@@ -108,7 +113,9 @@ export function reportPayload(row: ReportDraft, creator: string) {
     school_id: row.school_id,
     student_name: row.student_name.trim(),
     class_name: row.class_name.trim(),
-    subject: row.subject.trim(),
+    class_group: row.class_group.trim() || null,
+    student_ref: row.student_ref.trim() || null,
+    subject: 'Mezzo Maths',
     academic_year: row.academic_year.trim(),
     term: row.term.trim(),
     class_scores: row.class_scores.map(Number),
@@ -121,7 +128,8 @@ export function reportPayload(row: ReportDraft, creator: string) {
 
 export function sameReport(a: ReportDraft | SavedReport, b: ReportDraft | SavedReport) {
   const normal = (text: string) => String(text || '').trim().toLowerCase();
+  const subject = (value: string) => normal(value) === 'mathematics' ? 'mezzo maths' : normal(value);
   return a.school_id === b.school_id && normal(a.student_name) === normal(b.student_name) &&
-    normal(a.class_name) === normal(b.class_name) && normal(a.subject) === normal(b.subject) &&
+    normal(a.class_name) === normal(b.class_name) && subject(a.subject) === subject(b.subject) &&
     normal(a.academic_year) === normal(b.academic_year) && normal(a.term) === normal(b.term);
 }
