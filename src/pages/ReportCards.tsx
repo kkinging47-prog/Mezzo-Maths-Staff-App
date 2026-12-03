@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { mezzoLogoDataUrl } from '../lib/branding';
+import { useCompanyLogo } from '../components/CompanyLogo';
 import {
   ReportDraft, SavedReport, assessmentFields, calculateReport, emptyReport,
   reportPayload, sameReport, toDraft, validateReport,
@@ -13,10 +14,10 @@ type SchoolOption = { id: string; name: string };
 type Notice = { type: 'error' | 'success' | 'info'; text: string };
 
 const headers = [
-  'Student Name', 'Class', 'Subject',
+  'Student Name', 'Class', 'Class Group', 'Student Ref',
   'Classwork 1', 'Classwork 2', 'Classwork 3', 'Classwork 4',
   'Homework 1', 'Homework 2', 'Homework 3', 'Homework 4',
-  'Class Test 1', 'Class Test 2', 'Exam Score', 'Remarks',
+  'Class Test 1', 'Class Test 2', 'Exam Score', 'Teacher Comment',
   'Continuous Raw /120', 'Continuous /50', 'Exam /50', 'Final /100', 'Grade',
 ];
 const marks = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 0 });
@@ -25,25 +26,25 @@ const cleanName = (value: string) => value.replace(/[^a-z0-9-_]+/gi, '_').slice(
 function downloadTemplate() {
   const book = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([headers]);
-  sheet['!cols'] = headers.map((header, i) => ({ wch: i <= 2 ? 23 : i === 14 ? 32 : 16 }));
+  sheet['!cols'] = headers.map((header, i) => ({ wch: i <= 3 ? 24 : i === 15 ? 35 : 18 }));
   for (let row = 2; row <= 101; row += 1) {
     const make = (column: string, formula: string) => { sheet[`${column}${row}`] = { t: 'n', f: formula }; };
-    make('P', `IF(COUNT(D${row}:N${row})<11,"",SUM(D${row}:M${row}))`);
-    make('Q', `IF(P${row}="","",ROUND(P${row}/120*50,2))`);
-    make('R', `IF(N${row}="","",ROUND(N${row}/2,2))`);
-    make('S', `IF(OR(Q${row}="",R${row}=""),"",ROUND(Q${row}+R${row},2))`);
-    sheet[`T${row}`] = { t: 's', f: `IF(S${row}="","",IF(S${row}>=80,"A",IF(S${row}>=70,"B",IF(S${row}>=60,"C",IF(S${row}>=50,"D","E")))))` };
+    make('Q', `IF(COUNT(E${row}:N${row})<10,"",SUM(E${row}:N${row}))`);
+    make('R', `IF(Q${row}="","",ROUND(Q${row}/120*50,2))`);
+    make('S', `IF(O${row}="","",ROUND(O${row}/2,2))`);
+    make('T', `IF(OR(R${row}="",S${row}=""),"",ROUND(R${row}+S${row},2))`);
+    sheet[`U${row}`] = { t: 's', f: `IF(T${row}="","",IF(T${row}>=80,"A",IF(T${row}>=70,"B",IF(T${row}>=60,"C",IF(T${row}>=50,"D","E")))))` };
   }
-  sheet['!ref'] = 'A1:T101';
+  sheet['!ref'] = 'A1:U101';
   XLSX.utils.book_append_sheet(book, sheet, 'Scores');
   const instructions = [
     ['MEZZO MATHS — REPORT CARD EXCEL TEMPLATE'],
     ['1. Select School, Academic Year and Term on the Report Cards page before importing.'],
-    ['2. Each Scores sheet row represents one student and one subject. Subject can be Mathematics or another subject.'],
-    ['3. Fill Student Name, Class, Subject (A-C), score columns D-N and optional Remarks (O).'],
+    ['2. Each row represents one student. The subject is fixed as Mezzo Maths in the portal.'],
+    ['3. Fill Student Name and Class, optional Class Group and Student Ref, then scores E-O and optional Teacher Comment P.'],
     ['4. Classwork 1-4: each 0-10. Homework 1-4: each 0-10. Class Test 1-2: each 0-20.'],
     ['5. Exam Score is 0-100. Enter zero for missed assessments, not blanks.'],
-    ['6. Columns P-T are formula previews; do not type in or change those columns.'],
+    ['6. Columns Q-U are automatic calculated previews; do not type in or change those columns.'],
     ['7. Continuous assessment is 120 raw marks scaled to 50; exam is scaled from 100 to 50.'],
     ['8. Final marks = Continuous/50 + Exam/50. Grades: A 80+, B 70+, C 60+, D 50+, E below 50.'],
     ['9. Save as .xlsx, upload to the Report Cards page, review the preview, then click Save Imported Records.'],
@@ -147,6 +148,7 @@ function marksNumber(value: string) { return marks(Number(value)); }
 
 export function ReportCards() {
   const { profile } = useAuth();
+  const companyLogo = useCompanyLogo();
   const [schools, setSchools] = useState<SchoolOption[]>([]);
   const [schoolId, setSchoolId] = useState('');
   const [academicYear, setAcademicYear] = useState('2026/2027');
@@ -163,7 +165,7 @@ export function ReportCards() {
   const current = calculateReport(draft);
   const filtered = useMemo(() => saved.filter(row =>
     row.school_id === schoolId && row.academic_year === academicYear && row.term === term &&
-    `${row.student_name} ${row.class_name} ${row.subject}`.toLowerCase().includes(filter.toLowerCase())
+    `${row.student_name} ${row.class_name} ${row.class_group || ''} ${row.student_ref || ''} ${row.subject}`.toLowerCase().includes(filter.toLowerCase())
   ), [saved, schoolId, academicYear, term, filter]);
 
   async function refreshSaved() {
@@ -256,12 +258,14 @@ export function ReportCards() {
           ...emptyReport(schoolId, academicYear, term),
           student_name: score('Student Name'),
           class_name: score('Class'),
-          subject: score('Subject') || 'Mathematics',
+          class_group: score('Class Group'),
+          student_ref: score('Student Ref'),
+          subject: 'Mezzo Maths',
           class_scores: Array.from({ length: 4 }, (_, n) => score(`Classwork ${n+1}`)),
           homework_scores: Array.from({ length: 4 }, (_, n) => score(`Homework ${n+1}`)),
           test_scores: Array.from({ length: 2 }, (_, n) => score(`Class Test ${n+1}`)),
           exam_score: score('Exam Score'),
-          remarks: score('Remarks'),
+          remarks: score('Teacher Comment') || score('Remarks'),
         };
         const validation = validateReport(row);
         if (validation) throw new Error(`Excel row ${i+2} (${row.student_name || 'unnamed student'}): ${validation}`);
@@ -339,12 +343,12 @@ export function ReportCards() {
     <div className="grid two report-methods">
       <div className="panel">
         <h2>Manual score entry</h2>
-        <p className="hint">One student and one subject at a time. All assessment slots are required; enter 0 when necessary.</p>
+        <p className="hint">One Mezzo Maths report per student. All assessment slots are required; enter 0 when necessary.</p>
         <button className="primary" type="button" onClick={() => setShowForm(v => !v)}>{showForm ? 'Hide manual form' : 'Show manual form'}</button>
       </div>
       <div className="panel form-grid">
         <h2>Import from Excel</h2>
-        <p className="hint">Download the template, complete the Scores sheet and upload the .xlsx file. Each row is one student and subject.</p>
+        <p className="hint">Download the updated template, complete the Scores sheet and upload the .xlsx file. Each row is one student taking Mezzo Maths.</p>
         <label>Upload completed workbook<input type="file" accept=".xlsx,.xls" onChange={loadExcel} disabled={busy || !schools.length} /></label>
         <span className="muted">Maximum 100 student rows per upload.</span>
       </div>
@@ -355,8 +359,10 @@ export function ReportCards() {
         {draft.id && <button type="button" className="secondary" onClick={() => setDraft(emptyReport(schoolId, academicYear, term))}>Cancel Edit</button>}</div>
       <div className="report-scope-grid">
         <label>Student Full Name<input required value={draft.student_name} onChange={e => setDraft({ ...draft, student_name: e.target.value })} placeholder="Student full name" /></label>
-        <label>Class<input required value={draft.class_name} onChange={e => setDraft({ ...draft, class_name: e.target.value })} placeholder="e.g. Primary 5" /></label>
-        <label>Subject<input required value={draft.subject} onChange={e => setDraft({ ...draft, subject: e.target.value })} /></label>
+        <label>Year / Class<input required value={draft.class_name} onChange={e => setDraft({ ...draft, class_name: e.target.value })} placeholder="e.g. Year 3 or Primary 5" /></label>
+        <label>Subject<input value="Mezzo Maths" disabled /></label>
+        <label>Class Group (optional)<input value={draft.class_group} onChange={e => setDraft({ ...draft, class_group: e.target.value })} placeholder="e.g. Marigold" /></label>
+        <label>Student Ref (optional)<input value={draft.student_ref} onChange={e => setDraft({ ...draft, student_ref: e.target.value })} placeholder="School ID, if available" /></label>
       </div>
       {assessmentFields.map(group => <div key={group.key} className="report-score-group">
         <h3>{group.title} <span className="hint">({group.count} scores, each out of {group.max})</span></h3>
@@ -373,7 +379,7 @@ export function ReportCards() {
       <div className="report-scope-grid">
         <label>Examination score (out of 100)<input required type="number" inputMode="decimal" step="0.01" min="0" max="100"
           value={draft.exam_score} onChange={e => setDraft({ ...draft, exam_score: e.target.value })} /></label>
-        <label className="report-remarks">Teacher remarks (optional)<textarea value={draft.remarks}
+        <label className="report-remarks">Teacher comment (optional)<textarea value={draft.remarks}
           onChange={e => setDraft({ ...draft, remarks: e.target.value })} placeholder="Comments on learning or progress" /></label>
       </div>
       <div className="report-totals">
@@ -394,8 +400,8 @@ export function ReportCards() {
       <div className="section-title-row"><div><h2>Excel Upload Preview</h2><p className="hint">{imported.length} validated records. Existing matching records will be updated.</p></div>
         <div className="button-row"><button type="button" className="secondary" onClick={() => setImported([])}>Cancel Import</button>
           <button type="button" className="primary" disabled={busy} onClick={saveImported}>{busy ? 'Saving...' : `Save ${imported.length} Imported Records`}</button></div></div>
-      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Subject</th><th>Class /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th></tr></thead><tbody>
-        {imported.map((row, i) => { const result = calculateReport(row)!; return <tr key={i}><td>{row.student_name}</td><td>{row.class_name}</td><td>{row.subject}</td><td>{marks(result.classOutOf50)}</td><td>{marks(result.examOutOf50)}</td><td><strong>{marks(result.total)}</strong></td><td>{result.grade}</td></tr>; })}
+      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Class Group</th><th>Class /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th></tr></thead><tbody>
+        {imported.map((row, i) => { const result = calculateReport(row)!; return <tr key={i}><td>{row.student_name}</td><td>{row.class_name}</td><td>{row.class_group || '—'}</td><td>{marks(result.classOutOf50)}</td><td>{marks(result.examOutOf50)}</td><td><strong>{marks(result.total)}</strong></td><td>{result.grade}</td></tr>; })}
       </tbody></table></div>
     </div>}
 
@@ -403,14 +409,14 @@ export function ReportCards() {
       <div className="section-title-row"><div><h2>Saved Student Reports</h2><p className="hint">Search, edit, or generate a PDF for any saved student. Only your reports and administrator-accessible records are shown.</p></div>
         <button type="button" className="secondary" onClick={refreshSaved}>Refresh Records</button></div>
       <div className="report-scope-grid">
-        <label>Search student / class / subject<input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search reports..." /></label>
+        <label>Search student / class / group / reference<input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Search reports..." /></label>
         <div className="report-count"><span>Reports in selected term</span><strong>{filtered.length}</strong></div>
         <button type="button" className="primary" disabled={!filtered.length} onClick={() => printRows(filtered.slice(0, 100))}>Download {filtered.length > 100 ? 'First 100' : 'All'} as PDF</button>
       </div>
-      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Subject</th><th>Coursework /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th><th>Actions</th></tr></thead><tbody>
+      <div className="table-card compact-table"><table><thead><tr><th>Student</th><th>Class</th><th>Class Group</th><th>Coursework /50</th><th>Exam /50</th><th>Final /100</th><th>Grade</th><th>Actions</th></tr></thead><tbody>
         {filtered.map(row => {
           const score = calculateReport(toDraft(row));
-          return <tr key={row.id}><td><strong>{row.student_name}</strong></td><td>{row.class_name}</td><td>{row.subject}</td>
+          return <tr key={row.id}><td><strong>{row.student_name}</strong></td><td>{row.class_name}</td><td>{row.class_group || '—'}</td>
             <td>{score ? marks(score.classOutOf50) : '-'}</td><td>{score ? marks(score.examOutOf50) : '-'}</td>
             <td><strong>{score ? marks(score.total) : '-'}</strong></td><td>{score?.grade || '-'}</td>
             <td><div className="button-row"><button className="secondary small-button" type="button" onClick={() => startEdit(row)}>Edit</button>
