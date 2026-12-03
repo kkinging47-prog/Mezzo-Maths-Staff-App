@@ -56,92 +56,142 @@ function downloadTemplate() {
   XLSX.writeFile(book, 'Mezzo_Maths_Report_Card_Template.xlsx');
 }
 
-function pdfForReports(rows: ReportDraft[], schoolName: string) {
+
+async function pdfForReports(rows: ReportDraft[], schoolName: string, logoUrl: string, teacherName: string) {
   if (!rows.length) return;
+  let logo = mezzoLogoDataUrl;
+  if (logoUrl && logoUrl.startsWith('data:image/')) logo = logoUrl;
+  else if (logoUrl) {
+    logo = await new Promise<string>(resolve => {
+      const image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth || image.width;
+          canvas.height = image.naturalHeight || image.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve(mezzoLogoDataUrl);
+          ctx.fillStyle = 'white';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(image, 0, 0);
+          resolve(canvas.toDataURL('image/jpeg', 0.9));
+        } catch { resolve(mezzoLogoDataUrl); }
+      };
+      image.onerror = () => resolve(mezzoLogoDataUrl);
+      image.src = logoUrl;
+    });
+  }
+
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const width = 210;
   rows.forEach((row, index) => {
     if (index) doc.addPage();
-    const scores = calculateReport(row);
-    if (!scores) return;
+    const result = calculateReport(row);
+    if (!result) return;
     doc.setFillColor(18, 53, 111);
-    doc.rect(0, 0, width, 51, 'F');
+    doc.rect(0, 0, 210, 44, 'F');
     doc.setFillColor(255, 255, 255);
-    doc.roundedRect(16, 9, 32, 32, 3, 3, 'F');
-    try { doc.addImage(mezzoLogoDataUrl, 'JPEG', 18, 11, 28, 28); } catch {}
+    doc.roundedRect(16, 7, 32, 31, 3, 3, 'F');
+    try { doc.addImage(logo, logo.startsWith('data:image/png') ? 'PNG' : 'JPEG', 18, 9, 28, 27); }
+    catch { try { doc.addImage(mezzoLogoDataUrl, 'JPEG', 18, 9, 28, 27); } catch {} }
     doc.setTextColor(255, 255, 255);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(17);
-    doc.text('MEZZO HOUSE LIMITED', 55, 21);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-    doc.text('STUDENT PERFORMANCE REPORT CARD', 55, 30);
-    doc.setFontSize(9); doc.text('Mezzo Maths • Accra, Ghana', 55, 37);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(16);
+    doc.text('MEZZO HOUSE LIMITED', 55, 17);
+    doc.setFontSize(11); doc.text('MEZZO MATHS STUDENT REPORT', 55, 26);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5);
+    doc.text('Academic performance  |  Accra, Ghana', 55, 33);
+    doc.setFontSize(7.5);
+    doc.text(doc.splitTextToSize('Prepared by: ' + (teacherName || 'Mezzo Maths Tutor'), 137)[0], 55, 40);
 
     const field = (label: string, value: string, x: number, y: number) => {
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(93, 108, 128);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(93, 108, 128);
       doc.text(label.toUpperCase(), x, y);
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(25, 36, 58);
-      doc.text(doc.splitTextToSize(value || '-', x === 16 ? 84 : 75).slice(0, 2), x, y + 6);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(25, 36, 58);
+      doc.text(doc.splitTextToSize(value || '-', x === 16 ? 87 : 77).slice(0, 2), x, y + 5);
     };
-    field('School', schoolName, 16, 62);
-    field('Student', row.student_name, 111, 62);
-    field('Class', row.class_name, 16, 80);
-    field('Subject', row.subject, 111, 80);
-    field('Academic Year', row.academic_year, 16, 98);
+    field('School', schoolName, 16, 53);
+    field('Student name', row.student_name, 111, 53);
+    field('Year / Class', row.class_name, 16, 68);
+    field('Class group', row.class_group.trim() || 'Not specified', 111, 68);
+    field('Student reference', row.student_ref.trim() || 'Not specified', 16, 83);
+    field('Subject', 'Mezzo Maths', 111, 83);
+    field('Academic year', row.academic_year, 16, 98);
     field('Term', row.term, 111, 98);
-    doc.setDrawColor(215, 226, 241); doc.line(16, 110, 194, 110);
+    doc.setDrawColor(215, 226, 241);
+    doc.line(16, 109, 194, 109);
 
-    doc.setFillColor(234, 242, 252); doc.roundedRect(16, 118, 178, 12, 2, 2, 'F');
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(18, 53, 111);
-    doc.text('ASSESSMENT DETAILS', 20, 126);
-    doc.setFontSize(8); doc.text('MAXIMUM', 151, 126); doc.text('SCORED', 181, 126, { align: 'right' });
-    let y = 140;
-    [
-      ['Classwork (4 × 10)', '40', row.class_scores.map(marksNumber).join(' + ')],
-      ['Homework (4 × 10)', '40', row.homework_scores.map(marksNumber).join(' + ')],
-      ['Class tests (2 × 20)', '40', row.test_scores.map(marksNumber).join(' + ')],
-    ].forEach(([label, max, scored]) => {
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(34, 46, 64);
-      doc.text(label, 20, y); doc.setFontSize(9); doc.text(max, 153, y);
-      doc.text(scored, 190, y, { align: 'right' });
-      doc.setDrawColor(237, 241, 248); doc.line(20, y + 4, 190, y + 4);
-      y += 14;
+    doc.setFillColor(234, 242, 252);
+    doc.roundedRect(16, 113, 178, 11, 2, 2, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(18, 53, 111);
+    doc.text('ASSESSMENT SCORES', 20, 120.5);
+    doc.setFontSize(8); doc.text('MAX', 147, 120.5);
+    doc.text('RAW MARKS', 190, 120.5, { align: 'right' });
+
+    const scoreLines = [
+      ['Classwork (4 x 10)', '40', row.class_scores.map(marksNumber).join(' + ')],
+      ['Homework (4 x 10)', '40', row.homework_scores.map(marksNumber).join(' + ')],
+      ['Class tests (2 x 20)', '40', row.test_scores.map(marksNumber).join(' + ')],
+    ];
+    scoreLines.forEach(([label, maximum, raw], i) => {
+      const y = 135 + i * 12;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(34, 46, 64);
+      doc.text(label, 20, y);
+      doc.text(maximum, 148, y);
+      doc.setFontSize(8.5); doc.text(raw, 190, y, { align: 'right' });
+      doc.setDrawColor(237, 241, 248); doc.line(20, y + 3.5, 190, y + 3.5);
     });
 
-    const highlight = (title: string, raw: string, fill: [number,number,number], top: number) => {
-      doc.setFillColor(...fill); doc.roundedRect(16, top, 178, 16, 2, 2, 'F');
-      doc.setFont('helvetica', 'bold'); doc.setTextColor(25, 36, 58); doc.setFontSize(10);
-      doc.text(title, 21, top + 10); doc.text(raw, 189, top + 10, { align: 'right' });
+    const band = (title: string, value: string, top: number, pale: boolean) => {
+      if (pale) doc.setFillColor(231, 244, 245);
+      else doc.setFillColor(248, 250, 253);
+      doc.roundedRect(16, top, 178, 12, 2, 2, 'F');
+      doc.setFont('helvetica', 'bold'); doc.setTextColor(25, 36, 58); doc.setFontSize(9);
+      doc.text(title, 20, top + 7.7);
+      doc.text(value, 190, top + 7.7, { align: 'right' });
     };
-    highlight('Continuous Assessment (raw)', `${marks(scores.raw)} / 120`, [248, 250, 253], 177);
-    highlight('Continuous Assessment (scaled)', `${marks(scores.classOutOf50)} / 50`, [231, 244, 245], 194);
-    highlight('Examination (raw)', `${marks(Number(row.exam_score))} / 100`, [248, 250, 253], 211);
-    highlight('Examination (scaled)', `${marks(scores.examOutOf50)} / 50`, [231, 244, 245], 228);
+    band('Total class score (raw)', marks(result.raw) + ' / 120', 162, false);
+    band('Total class score (weighted 50%)', marks(result.classOutOf50) + ' / 50', 176, true);
+    band('Examination score (raw)', marks(Number(row.exam_score)) + ' / 100', 190, false);
+    band('Examination score (weighted 50%)', marks(result.examOutOf50) + ' / 50', 204, true);
 
-    doc.setDrawColor(215, 226, 241); doc.roundedRect(16, 247, 178, 17, 2, 2);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(93, 108, 128);
-    doc.text('TEACHER REMARKS', 20, 252);
-    const remarks = doc.splitTextToSize(row.remarks.trim() || 'No remarks recorded.', 168);
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(38, 52, 69);
-    doc.text(remarks.slice(0, 2), 20, 257);
-
-    doc.setFillColor(18, 53, 111); doc.roundedRect(16, 268, 178, 18, 2, 2, 'F');
+    doc.setFillColor(18, 53, 111);
+    doc.roundedRect(16, 219, 178, 18, 3, 3, 'F');
     doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-    doc.text('FINAL SCORE', 22, 279);
-    doc.text(`${marks(scores.total)} / 100    GRADE ${scores.grade}`, 187, 279, { align: 'right' });
-    doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(93, 108, 128);
-    doc.text('A: 80-100   B: 70-79.99   C: 60-69.99   D: 50-59.99   E: below 50', 105, 292, { align: 'center' });
+    doc.text('FINAL TOTAL', 22, 231);
+    doc.text(marks(result.total) + ' / 100      GRADE ' + result.grade, 188, 231, { align: 'right' });
 
-    // Keep the entire teacher comment, even when it exceeds the summary space.
-    if (remarks.length > 2) {
-      doc.addPage();
-      doc.setTextColor(18, 53, 111); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
-      doc.text(`Teacher remarks — ${row.student_name}`, 16, 24);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(38, 52, 69);
-      doc.text(remarks.slice(2, 65), 16, 39);
+    doc.setDrawColor(215, 226, 241);
+    doc.roundedRect(16, 241, 178, 22, 2, 2);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8); doc.setTextColor(18, 53, 111);
+    doc.text('TEACHER COMMENT', 20, 247);
+    const comments = doc.splitTextToSize(row.remarks.trim() || 'No comment recorded.', 167);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(38, 52, 69);
+    doc.text(comments.slice(0, 3), 20, 252);
+
+    doc.setDrawColor(75, 86, 103);
+    doc.line(16, 277, 69, 277);
+    doc.line(79, 277, 132, 277);
+    doc.line(142, 277, 194, 277);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(75, 86, 103);
+    doc.text('Teacher signature', 42.5, 282, { align: 'center' });
+    doc.text('Parent signature', 105.5, 282, { align: 'center' });
+    doc.text('Date', 168, 282, { align: 'center' });
+    doc.setFontSize(7); doc.setTextColor(93, 108, 128);
+    doc.text('A: 80-100    B: 70-79.99    C: 60-69.99    D: 50-59.99    E: below 50', 105, 291, { align: 'center' });
+
+    if (comments.length > 3) {
+      const remaining = comments.slice(3);
+      for (let i = 0; i < remaining.length; i += 35) {
+        doc.addPage();
+        doc.setTextColor(18, 53, 111); doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+        doc.text('Teacher comment continued: ' + row.student_name, 16, 23);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(38, 52, 69);
+        doc.text(remaining.slice(i, i + 35), 16, 40);
+      }
     }
   });
-  const safe = rows.length === 1 ? cleanName(rows[0].student_name) : `Batch_${rows.length}_students`;
-  doc.save(`Mezzo_Report_Card_${safe}.pdf`);
+  const safe = rows.length === 1 ? cleanName(rows[0].student_name) : 'Batch_' + rows.length + '_students';
+  doc.save('Mezzo_Maths_Report_Card_' + safe + '.pdf');
 }
 
 function marksNumber(value: string) { return marks(Number(value)); }
@@ -312,11 +362,16 @@ export function ReportCards() {
     } finally { setBusy(false); }
   }
 
-  function printRows(rows: (ReportDraft | SavedReport)[]) {
+  async function printRows(rows: (ReportDraft | SavedReport)[]) {
     const valid: ReportDraft[] = rows.map(row => 'created_by' in row ? toDraft(row as SavedReport) : row as ReportDraft);
-    const problem = valid.find(validateReport);
-    if (problem) { setNotice({ type: 'error', text: validateReport(problem) }); return; }
-    pdfForReports(valid, activeSchool?.name || 'School');
+    const problem = valid.find(item => Boolean(validateReport(item)));
+    if (problem) { setNotice({ type: 'error', text: validateReport(problem) || 'Invalid report.' }); return; }
+    setBusy(true);
+    try {
+      await pdfForReports(valid, activeSchool?.name || 'School', companyLogo, profile?.full_name || 'Mezzo Maths Tutor');
+    } catch (error: any) {
+      setNotice({ type: 'error', text: error?.message || 'Could not generate PDF.' });
+    } finally { setBusy(false); }
   }
 
   function startEdit(row: SavedReport) {
@@ -391,7 +446,7 @@ export function ReportCards() {
       </div>
       <div className="button-row">
         <button className="primary" disabled={busy || !schools.length}>{busy ? 'Saving...' : draft.id ? 'Update Report Card' : 'Save Report Card'}</button>
-        <button type="button" className="secondary" disabled={!current} onClick={() => printRows([draft])}>Preview / Download PDF</button>
+        <button type="button" className="secondary" disabled={!current || busy} onClick={() => printRows([draft])}>Preview / Download PDF</button>
         <button type="button" className="secondary" onClick={() => setDraft(emptyReport(schoolId, academicYear, term))}>Clear Form</button>
       </div>
     </form>}
