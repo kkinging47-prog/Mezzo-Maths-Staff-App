@@ -52,46 +52,29 @@ export function CreditUnion() {
   async function load() {
     if (!profile) return;
     const select = '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)';
-    try {
-      const { data: rateRows, error: rateError } = await supabase.from('company_settings')
-        .select('key,value').like('key', 'credit_union_dividend_rate_%');
-      if (!rateError) {
-        const nextRates: Record<string, number> = {};
-        (rateRows || []).forEach((row: any) => {
-          const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
-          const value = Number(row.value);
-          if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
-        });
-        setDividendRates(nextRates);
-      }
-      if (isAdmin) {
-        const { data: staffRows, error: staffError } = await supabase.from('profiles').select('*').neq('status', 'left').order('full_name');
-        if (staffError) throw staffError;
-        const staffList = (staffRows || []) as Profile[];
-        setStaff(staffList);
-        if (!form.staff_id && staffList[0]) setForm(prev => ({ ...prev, staff_id: staffList[0].id }));
-      }
-      // Supabase installations often cap each response at 1,000 records.
-      // Page through all authorized contribution records: dividend totals
-      // must never silently omit historical contributions.
-      const allRows: any[] = [];
-      const batchSize = 900;
-      for (let start = 0; ; start += batchSize) {
-        let request = supabase.from('credit_union_contributions').select(select)
-          .order('contribution_month', { ascending: false })
-          .order('created_at', { ascending: false })
-          .range(start, start + batchSize - 1);
-        if (!isAdmin) request = request.eq('staff_id', profile.id);
-        const { data, error } = await request;
-        if (error) throw error;
-        allRows.push(...(data || []));
-        if (!data || data.length < batchSize) break;
-        if (allRows.length >= 45000) throw new Error('Credit union records exceed the safe page limit. Ask admin to archive or implement server-side annual summaries before issuing dividends.');
-      }
-      setRecords(allRows);
-      if (isAdmin && !summaryKey && allRows[0]) setSummaryKey(rowMemberKey(allRows[0]));
-    } catch (error: any) {
-      setMessage(error?.message || 'Unable to load credit union records.');
+    const { data: rateRows, error: rateError } = await supabase.from('company_settings')
+      .select('key,value').like('key', 'credit_union_dividend_rate_%');
+    if (!rateError) {
+      const nextRates: Record<string, number> = {};
+      (rateRows || []).forEach((row: any) => {
+        const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
+        const value = Number(row.value);
+        if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
+      });
+      setDividendRates(nextRates);
+    }
+    if (isAdmin) {
+      const [{ data: staffRows }, { data, error }] = await Promise.all([
+        supabase.from('profiles').select('*').neq('status', 'left').order('full_name'),
+        supabase.from('credit_union_contributions').select(select).order('contribution_month', { ascending: false }).order('created_at', { ascending: false }).limit(5000),
+      ]);
+      const staffList = (staffRows || []) as Profile[];
+      setStaff(staffList);
+      if (!form.staff_id && staffList[0]) setForm((prev) => ({ ...prev, staff_id: staffList[0].id }));
+      if (error) setMessage(error.message); else { setRecords(data || []); if (!summaryKey && data?.[0]) setSummaryKey(rowMemberKey(data[0])); }
+    } else {
+      const { data, error } = await supabase.from('credit_union_contributions').select(select).eq('staff_id', profile.id).order('contribution_month', { ascending: false }).limit(1000);
+      if (error) setMessage(error.message); else setRecords(data || []);
     }
   }
 
@@ -252,82 +235,72 @@ export function CreditUnion() {
   return <section>
     <div className="page-header"><div><h1>Credit Union Contributions</h1><p>Manual entries now use month only. Each share is GHS 20.</p></div>{isAdmin && <button className="primary" onClick={exportCsv}>Download CSV</button>}</div>
     {message && <div className="status info">{message}</div>}
-    <div className="grid four"><div className="metric-card"><span>{isAdmin ? 'Total Contributions' : 'My Total Contributions'}</span><strong>{money(total)}</strong></div><div className="metric-card"><span>Total Shares</span><strong>{totalShares.toFixed(2)}</strong></div><div className="metric-card"><span>{summaryYear} Calculated Dividend{isAdmin ? ' (All Members)' : ''}</span><strong>{annualTotalDividend === null ? 'Rate not set' : money(annualTotalDividend)}</strong></div><div className="metric-card"><span>This Month</span><strong>{money(monthTotal)}</strong></div></div>
+    <div className="grid four"><div className="metric-card"><span>{isAdmin ? 'Total Contributions' : 'My Total Contributions'}</span><strong>{money(total)}</strong></div><div className="metric-card"><span>Total Shares</span><strong>{totalShares.toFixed(2)}</strong></div><div className="metric-card"><span>{summaryYear} Dividend</span><strong>{annualTotalDividend === null ? 'Rate not set' : money(annualTotalDividend)}</strong></div><div className="metric-card"><span>This Month</span><strong>{money(monthTotal)}</strong></div></div>
     {isAdmin && <div className="panel form-grid"><h2>Excel Template Upload</h2><p className="hint">Download the template, enter amounts under JAN–DEC, and use the Year column for 2025 or 2026.</p><div className="grid three"><label>Default Year<input value={uploadYear} onChange={(e) => setUploadYear(e.target.value)} /></label><label>Dividend Per Share<input type="number" min="0" step="0.01" value={uploadDividendPerShare} onChange={(e) => setUploadDividendPerShare(e.target.value)} /></label><div className="button-row"><button type="button" className="primary" onClick={downloadTemplate}>Download App Template</button></div></div><label>Upload Filled Template<input type="file" accept=".xlsx,.xls,.csv" onChange={previewUpload} /></label>{uploadErrors.length > 0 && <div className="status error"><strong>Unmatched staff names:</strong> {uploadErrors.join(', ')}</div>}{uploadPreview.length > 0 && <div><div className="grid three"><div className="metric-card"><span>Preview Rows</span><strong>{uploadPreview.length}</strong></div><div className="metric-card"><span>Ready to Save</span><strong>{previewMatched}</strong></div><div className="metric-card"><span>Preview Total</span><strong>{money(previewTotal)}</strong></div></div><div className="button-row"><button className="primary" disabled={busy || previewMatched === 0} onClick={importPreview}>{busy ? 'Saving...' : 'Save Preview'}</button><button className="small-button" onClick={() => { setUploadPreview([]); setUploadErrors([]); }}>Clear Preview</button></div></div>}</div>}
     {isAdmin && <form className="panel form-grid" onSubmit={addContribution}><h2>Add Contribution Manually</h2><div className="grid two"><label>Member Type<select value={form.member_type} onChange={(e) => setForm({ ...form, member_type: e.target.value as MemberType })}><option value="staff">Staff Member</option><option value="external">Non-staff Member</option></select></label>{form.member_type === 'staff' ? <label>Staff<select value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })}>{staff.map((person) => <option key={person.id} value={person.id}>{person.full_name || person.email}</option>)}</select></label> : <label>External Member Name<input value={form.external_name} onChange={(e) => setForm({ ...form, external_name: e.target.value })} /></label>}<label>Contribution Month<input type="month" value={form.contribution_month} onChange={(e) => setForm({ ...form, contribution_month: e.target.value })} required /></label><label>Number of Shares<input type="number" min="0" step="0.01" value={form.number_of_shares} onChange={(e) => setForm({ ...form, number_of_shares: e.target.value })} required /></label><label>Share Value<input value="GHS 20.00" disabled /></label><label>Contribution Amount<input value={money(calculated.amount)} disabled /></label><label>Dividend Amount Per Share<input type="number" min="0" step="0.01" value={form.dividend_per_share} onChange={(e) => setForm({ ...form, dividend_per_share: e.target.value })} /></label><label>Total Dividend<input value={money(calculated.dividendAmount)} disabled /></label><label>Type<select value={form.contribution_type} onChange={(e) => setForm({ ...form, contribution_type: e.target.value })}><option value="monthly">Monthly Contribution</option><option value="old_record">Old / Past Years Record</option><option value="top_up">Top Up</option><option value="adjustment">Adjustment</option></select></label></div><label>Notes<textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label><button className="primary" disabled={busy}>{busy ? 'Saving...' : 'Save Contribution'}</button></form>}
-    <div className="panel form-grid credit-dividend-panel">
-      <div className="section-title-row">
-        <div>
-          <h2>Annual Contribution & Dividend Summary</h2>
-          <p className="hint">Share value: GHS 20.00. For a dividend year, contributions up to October count. November and December contributions are excluded, but remain in your savings and count as carried-forward contributions in the following year.</p>
-        </div>
-        <button type="button" className="secondary" onClick={downloadDividendSummary} disabled={!yearlyMemberSummaries.length}>Download {isAdmin ? 'All Members' : 'My'} Summary CSV</button>
-      </div>
+
+    <div className="panel form-grid">
+      <h2>My Credit Union Contribution and Dividend Summary</h2>
+      <p className="hint">The 2026 dividend is GHS 6.024 per share. Only the opening balance plus January-October contributions qualify. November and December are kept in savings but excluded from the current year's dividend.</p>
       <div className="grid two">
-        {isAdmin && <label>Select Member
-          <select value={activeSummaryKey} onChange={(e) => setSummaryKey(e.target.value)}>
+        {isAdmin && <label>Member
+          <select value={activeSummaryKey} onChange={(event) => setSummaryKey(event.target.value)}>
             {memberOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
           </select>
         </label>}
         <label>Dividend Year
-          <select value={summaryYear} onChange={(e) => setSummaryYear(e.target.value)}>
-            {availableYears.map(year => <option value={year} key={year}>{year}</option>)}
+          <select value={summaryYear} onChange={(event) => setSummaryYear(event.target.value)}>
+            {availableYears.map((year) => <option key={year} value={year}>{year}</option>)}
           </select>
         </label>
       </div>
-      {isAdmin && <form className="credit-dividend-rate-form" onSubmit={saveAnnualDividendRate}>
-        <label>Declared Dividend Rate (GHS per share, {summaryYear})
-          <input type="number" inputMode="decimal" min="0.0001" step="0.001" value={rateDraft} onChange={(e) => setRateDraft(e.target.value)} required />
+      {isAdmin && <form onSubmit={saveAnnualDividendRate} className="credit-dividend-rate-form">
+        <label>Dividend Rate Per Share (GHS)
+          <input type="number" min="0.001" step="0.001" required value={rateDraft} onChange={(event) => setRateDraft(event.target.value)} />
         </label>
-        <button type="submit" className="primary" disabled={busy}>{busy ? 'Saving...' : 'Save Annual Rate'}</button>
-        <p className="hint">The 2026 declared rate defaults to GHS 6.024 per share. Saving stores the rate for everyone in the company settings. Rates for other years are not assumed.</p>
+        <button className="primary" type="submit" disabled={busy}>Save Rate for {summaryYear}</button>
       </form>}
-      {!annualSummary.rateConfigured && <div className="status info">The dividend rate has not been set for {summaryYear}; the contribution and share summary is still available.</div>}
-      {memberRecords.length === 0 && <div className="status info">No contribution records were found for {isAdmin ? 'this member' : 'your account'}. The figures below reflect saved records only. An administrator can import historical contributions or add an old-record entry before dividends are finalised.</div>}
+      {memberRecords.length === 0 && <p className="status info">No contributions have been recorded for this member. Enter previous years' contributions before issuing dividends.</p>}
       <div className="credit-dividend-summary-grid">
-        <div className="metric-card"><span>Brought Forward (Through {Number(summaryYear) - 1})</span><strong>{money(annualSummary.broughtForward)}</strong></div>
-        <div className="metric-card"><span>{summaryYear} Contributions (Jan–Dec)</span><strong>{money(annualSummary.thisYear)}</strong></div>
-        <div className="metric-card"><span>November Contribution Excluded</span><strong>{money(annualSummary.novemberExcluded)}</strong></div>
-        <div className="metric-card"><span>December Contribution Excluded</span><strong>{money(annualSummary.decemberExcluded)}</strong></div>
-        <div className="metric-card"><span>Eligible Contribution Balance</span><strong>{money(annualSummary.eligibleContributions)}</strong></div>
-        <div className="metric-card"><span>Eligible Shares (@ GHS 20)</span><strong>{annualSummary.eligibleShares.toFixed(2)}</strong></div>
-        <div className="metric-card credit-dividend-result"><span>{summaryYear} Dividend (GHS {dividendRate ?? '—'} per share)</span><strong>{annualSummary.dividend === null ? 'Rate not set' : money(annualSummary.dividend)}</strong></div>
+        <div className="metric-card"><span>Opening Balance</span><strong>{money(annualSummary.broughtForward)}</strong></div>
+        <div className="metric-card"><span>Contributed in {summaryYear}</span><strong>{money(annualSummary.thisYear)}</strong></div>
+        <div className="metric-card"><span>November Excluded</span><strong>{money(annualSummary.novemberExcluded)}</strong></div>
+        <div className="metric-card"><span>December Excluded</span><strong>{money(annualSummary.decemberExcluded)}</strong></div>
+        <div className="metric-card"><span>Eligible Balance</span><strong>{money(annualSummary.eligibleContributions)}</strong></div>
+        <div className="metric-card"><span>Eligible Shares</span><strong>{annualSummary.eligibleShares.toFixed(2)}</strong></div>
+        <div className="metric-card"><span>{summaryYear} Dividend</span><strong>{annualSummary.dividend === null ? 'Rate not set' : money(annualSummary.dividend)}</strong></div>
       </div>
-      <div className="credit-dividend-formula">
-        <strong>Calculation:</strong> (Opening balance + {summaryYear} contributions − November − December) ÷ GHS 20 × dividend rate.
-        <span>{money(annualSummary.eligibleContributions)} ÷ GHS 20 × {dividendRate === null ? 'rate not set' : 'GHS ' + dividendRate} = <strong>{annualSummary.dividend === null ? 'Not calculated' : money(annualSummary.dividend)}</strong></span>
-      </div>
+      <button type="button" className="secondary" onClick={downloadDividendSummary}>Download Dividend Summary CSV</button>
       <div className="table-card compact-table">
         <table>
-          <thead><tr><th>Contribution Period</th><th>Amount</th><th>Dividend Eligibility</th></tr></thead>
-          <tbody>
-            <tr><td><strong>Opening balance (through {Number(summaryYear) - 1})</strong></td><td>{money(annualSummary.broughtForward)}</td><td>Carried forward / Included</td></tr>
-            {summaryMonths.map(row => <tr key={row.month}>
-              <td>{row.label} {summaryYear}</td>
-              <td>{money(row.amount)}</td>
-              <td>{row.eligible ? 'Included' : 'Excluded from this dividend'}</td>
-            </tr>)}
-            <tr><td><strong>Eligible balance</strong></td><td><strong>{money(annualSummary.eligibleContributions)}</strong></td><td><strong>{annualSummary.eligibleShares.toFixed(2)} shares</strong></td></tr>
-          </tbody>
+          <thead><tr><th>Month</th><th>Contribution</th><th>Eligibility</th></tr></thead>
+          <tbody>{summaryMonths.map((month) => <tr key={month.month}>
+            <td>{month.label} {summaryYear}</td>
+            <td>{money(month.amount)}</td>
+            <td>{month.eligible ? 'Included' : 'Excluded'}</td>
+          </tr>)}</tbody>
         </table>
       </div>
-      <p className="hint">Dividend is calculated from the recorded eligible share balance; it is not a confirmation of payment. Historical monthly dividend fields in the contribution ledger are kept for reference and are not added to this annual calculation.</p>
+      <p className="hint">Shares are valued at GHS 20 each. Dividend is an estimate from recorded contributions until verified by the Credit Union administrator.</p>
     </div>
     {isAdmin && <div className="panel form-grid">
-      <div className="section-title-row"><h2>{summaryYear} Dividend Register — All Members</h2><button className="primary" type="button" onClick={downloadDividendSummary}>Download Register CSV</button></div>
-      <div className="table-card compact-table"><table>
-        <thead><tr><th>Member</th><th>Opening</th><th>{summaryYear} Contributed</th><th>Nov Out</th><th>Dec Out</th><th>Eligible Balance</th><th>Shares</th><th>Dividend</th><th>View</th></tr></thead>
-        <tbody>{yearlyMemberSummaries.map(row => <tr key={row.key}>
-          <td><strong>{row.name}</strong></td>
-          <td>{money(row.broughtForward)}</td><td>{money(row.thisYear)}</td>
-          <td>{money(row.novemberExcluded)}</td><td>{money(row.decemberExcluded)}</td>
-          <td>{money(row.eligibleContributions)}</td><td>{row.eligibleShares.toFixed(2)}</td>
-          <td><strong>{row.dividend === null ? 'Rate not set' : money(row.dividend)}</strong></td>
-          <td><button type="button" className="small-button" onClick={() => setSummaryKey(row.key)}>View</button></td>
-        </tr>)}</tbody>
-      </table></div>
-      {!yearlyMemberSummaries.length && <div className="empty">No members with recorded contributions yet.</div>}
-    </div>
+      <h2>Annual Dividend Register - All Members</h2>
+      <button type="button" className="primary" onClick={downloadDividendSummary}>Download Full Register CSV</button>
+      <div className="table-card compact-table">
+        <table>
+          <thead><tr><th>Member</th><th>Opening</th><th>Added</th><th>Nov Excluded</th><th>Dec Excluded</th><th>Shares</th><th>Dividend</th></tr></thead>
+          <tbody>{yearlyMemberSummaries.map((member) => <tr key={member.key}>
+            <td>{member.name}</td>
+            <td>{money(member.broughtForward)}</td>
+            <td>{money(member.thisYear)}</td>
+            <td>{money(member.novemberExcluded)}</td>
+            <td>{money(member.decemberExcluded)}</td>
+            <td>{member.eligibleShares.toFixed(2)}</td>
+            <td>{member.dividend === null ? 'Not set' : money(member.dividend)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+    </div>}
     <div className="panel"><h2>{isAdmin ? 'All Contributions' : 'My Contributions'}</h2><p className="hint">Showing {pageRows.length} of {records.length} records. Page {page} of {pageCount}.</p><div className="button-row"><button className="small-button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button><button className="small-button" disabled={page >= pageCount} onClick={() => setPage((p) => Math.min(pageCount, p + 1))}>Next</button></div><div className="table-card"><table><thead><tr><th>Month</th><th>Member</th><th>Type</th><th>Shares</th><th>Contribution</th><th>Dividend / Share</th><th>Total Dividend</th><th>Record Type</th><th>Notes</th>{isAdmin && <th>Action</th>}</tr></thead><tbody>{pageRows.map((row) => <tr key={row.id}><td>{monthLabel(row.contribution_month)}</td><td>{rowMemberName(row)}</td><td>{row.member_type || 'staff'}</td><td>{sharesFromRow(row).toFixed(2)}</td><td>{money(row.amount)}</td><td>{money(row.dividend_per_share)}</td><td>{money(row.dividend_amount)}</td><td><span className="pill">{row.contribution_type}</span></td><td>{row.notes || '-'}</td>{isAdmin && <td><button className="danger small-button" disabled={busy} onClick={() => deleteContribution(row.id)}>Delete</button></td>}</tr>)}</tbody></table></div>{records.length === 0 && <div className="empty">No credit union contribution records found.</div>}</div>
   </section>;
 }
