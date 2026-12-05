@@ -52,29 +52,46 @@ export function CreditUnion() {
   async function load() {
     if (!profile) return;
     const select = '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)';
-    const { data: rateRows, error: rateError } = await supabase.from('company_settings')
-      .select('key,value').like('key', 'credit_union_dividend_rate_%');
-    if (!rateError) {
-      const nextRates: Record<string, number> = {};
-      (rateRows || []).forEach((row: any) => {
-        const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
-        const value = Number(row.value);
-        if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
-      });
-      setDividendRates(nextRates);
-    }
-    if (isAdmin) {
-      const [{ data: staffRows }, { data, error }] = await Promise.all([
-        supabase.from('profiles').select('*').neq('status', 'left').order('full_name'),
-        supabase.from('credit_union_contributions').select(select).order('contribution_month', { ascending: false }).order('created_at', { ascending: false }).limit(5000),
-      ]);
-      const staffList = (staffRows || []) as Profile[];
-      setStaff(staffList);
-      if (!form.staff_id && staffList[0]) setForm((prev) => ({ ...prev, staff_id: staffList[0].id }));
-      if (error) setMessage(error.message); else { setRecords(data || []); if (!summaryKey && data?.[0]) setSummaryKey(rowMemberKey(data[0])); }
-    } else {
-      const { data, error } = await supabase.from('credit_union_contributions').select(select).eq('staff_id', profile.id).order('contribution_month', { ascending: false }).limit(1000);
-      if (error) setMessage(error.message); else setRecords(data || []);
+    try {
+      const { data: rateRows, error: rateError } = await supabase.from('company_settings')
+        .select('key,value').like('key', 'credit_union_dividend_rate_%');
+      if (!rateError) {
+        const nextRates: Record<string, number> = {};
+        (rateRows || []).forEach((row: any) => {
+          const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
+          const value = Number(row.value);
+          if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
+        });
+        setDividendRates(nextRates);
+      }
+      if (isAdmin) {
+        const { data: staffRows, error: staffError } = await supabase.from('profiles').select('*').neq('status', 'left').order('full_name');
+        if (staffError) throw staffError;
+        const staffList = (staffRows || []) as Profile[];
+        setStaff(staffList);
+        if (!form.staff_id && staffList[0]) setForm(prev => ({ ...prev, staff_id: staffList[0].id }));
+      }
+      // Supabase installations often cap each response at 1,000 records.
+      // Page through all authorized contribution records: dividend totals
+      // must never silently omit historical contributions.
+      const allRows: any[] = [];
+      const batchSize = 900;
+      for (let start = 0; ; start += batchSize) {
+        let request = supabase.from('credit_union_contributions').select(select)
+          .order('contribution_month', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(start, start + batchSize - 1);
+        if (!isAdmin) request = request.eq('staff_id', profile.id);
+        const { data, error } = await request;
+        if (error) throw error;
+        allRows.push(...(data || []));
+        if (!data || data.length < batchSize) break;
+        if (allRows.length >= 45000) throw new Error('Credit union records exceed the safe page limit. Ask admin to archive or implement server-side annual summaries before issuing dividends.');
+      }
+      setRecords(allRows);
+      if (isAdmin && !summaryKey && allRows[0]) setSummaryKey(rowMemberKey(allRows[0]));
+    } catch (error: any) {
+      setMessage(error?.message || 'Unable to load credit union records.');
     }
   }
 
