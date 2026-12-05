@@ -735,3 +735,60 @@ form.panel.form-grid:not(.staff-admin-panel) > *,
   .report-cards-page .report-totals strong { font-size: 17px; }
   .report-cards-page .report-scope-grid button { width: 100%; }
 }
+
+
+/* Credit union dividend register and self-service annual contribution summary */
+.credit-dividend-panel { min-width: 0; }
+.credit-dividend-panel .section-title-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: start; justify-content: space-between; }
+.credit-dividend-panel .section-title-row > div { min-width: 0; flex: 1 1 280px; }
+.credit-dividend-panel .section-title-row p { margin: 6px 0 0; }
+.credit-dividend-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+}
+.credit-dividend-summary-grid > .metric-card { min-width: 0; border: 1px solid #d6e3ee; }
+.credit-dividend-summary-grid .metric-card strong { overflow-wrap: anywhere; }
+.credit-dividend-summary-grid .credit-dividend-result { background: #e5f5f1; border-color: #83cbb9; }
+.credit-dividend-summary-grid .credit-dividend-result strong { color: #065f46; }
+.credit-dividend-rate-form {
+  display: grid;
+  grid-template-columns: minmax(210px, 340px) max-content minmax(200px, 1fr);
+  gap: 12px;
+  align-items: end;
+  padding: 14px;
+  background: #f4f8fc;
+  border: 1px solid #dbe5f0;
+  border-radius: 14px;
+}
+.credit-dividend-rate-form .hint { font-size: 12px; margin: 0; }
+.credit-dividend-formula {
+  border: 1px solid #c9dce9;
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: #eff7fd;
+  display: grid;
+  gap: 7px;
+  line-height: 1.55;
+}
+.credit-dividend-formula span { font-size: 14px; color: #334155; overflow-wrap: anywhere; }
+.credit-dividend-panel .table-card,
+.credit-dividend-panel + .panel .table-card { max-width: 100%; overflow-x: auto; }
+.credit-dividend-panel .table-card table { min-width: 580px; }
+.credit-dividend-panel + .panel .table-card table { min-width: 1050px; }
+.credit-dividend-panel .table-card th,
+.credit-dividend-panel .table-card td,
+.credit-dividend-panel + .panel .table-card th,
+.credit-dividend-panel + .panel .table-card td { white-space: nowrap; }
+@media (max-width: 960px) {
+ .credit-dividend-rate-form { grid-template-columns: 1fr 1fr; }
+ .credit-dividend-rate-form .hint { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+ .credit-dividend-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+ .credit-dividend-rate-form { grid-template-columns: 1fr; }
+ .credit-dividend-rate-form .hint { grid-column: auto; }
+ .credit-dividend-summary-grid .metric-card { padding: 12px; }
+ .credit-dividend-summary-grid .metric-card strong { font-size: 17px; }
+ .credit-dividend-panel .section-title-row button { width: 100%; }
+}
