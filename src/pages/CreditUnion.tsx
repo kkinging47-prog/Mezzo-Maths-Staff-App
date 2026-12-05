@@ -4,8 +4,9 @@ import { useAuth } from '../lib/auth';
 import { downloadCsv } from '../lib/images';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types';
+import { annualCreditUnionSummary, CREDIT_UNION_SHARE_VALUE, DIVIDEND_RATE_2026 } from '../lib/creditUnionDividends';
 
-const SHARE_VALUE = 20;
+const SHARE_VALUE = CREDIT_UNION_SHARE_VALUE;
 const PAGE_SIZE = 20;
 const MONTHS = ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
 const monthMap: Record<string, string> = { jan:'01', january:'01', feb:'02', february:'02', mar:'03', march:'03', apr:'04', april:'04', may:'05', jun:'06', june:'06', jul:'07', july:'07', aug:'08', august:'08', sep:'09', sept:'09', september:'09', oct:'10', october:'10', nov:'11', november:'11', dec:'12', december:'12' };
@@ -37,6 +38,8 @@ export function CreditUnion() {
   const [page, setPage] = useState(1);
   const [summaryKey, setSummaryKey] = useState('');
   const [summaryYear, setSummaryYear] = useState(String(new Date().getFullYear()));
+  const [dividendRates, setDividendRates] = useState<Record<string, number>>({});
+  const [rateDraft, setRateDraft] = useState(String(DIVIDEND_RATE_2026));
   const [form, setForm] = useState({ member_type: 'staff' as MemberType, staff_id: '', external_name: '', contribution_month: currentMonthOnly(), number_of_shares: '', dividend_per_share: '', contribution_type: 'monthly', notes: '' });
   const [uploadYear, setUploadYear] = useState(String(new Date().getFullYear()));
   const [uploadDividendPerShare, setUploadDividendPerShare] = useState('');
@@ -49,6 +52,17 @@ export function CreditUnion() {
   async function load() {
     if (!profile) return;
     const select = '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)';
+    const { data: rateRows, error: rateError } = await supabase.from('company_settings')
+      .select('key,value').like('key', 'credit_union_dividend_rate_%');
+    if (!rateError) {
+      const nextRates: Record<string, number> = {};
+      (rateRows || []).forEach((row: any) => {
+        const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
+        const value = Number(row.value);
+        if (/^\\d{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
+      });
+      setDividendRates(nextRates);
+    }
     if (isAdmin) {
       const [{ data: staffRows }, { data, error }] = await Promise.all([
         supabase.from('profiles').select('*').neq('status', 'left').order('full_name'),
@@ -65,6 +79,36 @@ export function CreditUnion() {
   }
 
   useEffect(() => { load(); }, [profile?.id, isAdmin]);
+
+  useEffect(() => {
+    const saved = dividendRates[summaryYear];
+    setRateDraft(saved !== undefined ? String(saved) : (summaryYear === '2026' ? String(DIVIDEND_RATE_2026) : ''));
+  }, [summaryYear, dividendRates]);
+
+  async function saveAnnualDividendRate(event: FormEvent) {
+    event.preventDefault();
+    if (!isAdmin || !profile) return;
+    const rate = Number(rateDraft);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      setMessage('Dividend rate must be greater than zero.');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const { error } = await supabase.from('company_settings').upsert({
+        key: `credit_union_dividend_rate_${summaryYear}`,
+        value: String(rate),
+        updated_by: profile.id,
+        updated_at: new Date().toISOString(),
+      });
+      if (error) throw error;
+      setDividendRates(prev => ({ ...prev, [summaryYear]: rate }));
+      setMessage(`Dividend rate for ${summaryYear} saved: GHS ${rate} per share.`);
+    } catch (error: any) {
+      setMessage(error.message || 'Could not save the annual dividend rate.');
+    } finally { setBusy(false); }
+  }
 
   async function addContribution(event: FormEvent) {
     event.preventDefault();
@@ -148,10 +192,44 @@ export function CreditUnion() {
   const totalDividends = records.reduce((sum, row) => sum + Number(row.dividend_amount || 0), 0);
   const monthTotal = records.filter((row) => monthOnly(row.contribution_month) === currentMonthOnly()).reduce((sum, row) => sum + Number(row.amount || 0), 0);
   const pageCount = Math.max(1, Math.ceil(records.length / PAGE_SIZE)); const pageRows = records.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const memberOptions = useMemo(() => { const map = new Map<string, string>(); records.forEach((row) => { const key = rowMemberKey(row); if (key && !key.endsWith(':')) map.set(key, rowMemberName(row)); }); return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1])); }, [records]);
-  const availableYears = useMemo(() => Array.from(new Set(records.map((row) => yearFromDate(row.contribution_month)).filter(Boolean))).sort((a, b) => b.localeCompare(a)), [records]);
-  const selectedSummaryRows = records.filter((row) => rowMemberKey(row) === summaryKey && yearFromDate(row.contribution_month) === summaryYear);
-  const summaryMonths = MONTHS.map((label, index) => { const mm = String(index + 1).padStart(2, '0'); const rows = selectedSummaryRows.filter((row) => row.contribution_month?.slice(5, 7) === mm); return { label, amount: rows.reduce((sum, row) => sum + Number(row.amount || 0), 0), shares: rows.reduce((sum, row) => sum + sharesFromRow(row), 0), dividend: rows.reduce((sum, row) => sum + Number(row.dividend_amount || 0), 0) }; });
+  const memberOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    records.forEach(row => { const key = rowMemberKey(row); if (key && !key.endsWith(':')) map.set(key, rowMemberName(row)); });
+    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  }, [records]);
+  const availableYears = useMemo(() => Array.from(new Set([
+    '2026', String(new Date().getFullYear()),
+    ...records.map(row => yearFromDate(row.contribution_month)).filter(Boolean),
+  ])).sort((a, b) => b.localeCompare(a)), [records]);
+  const dividendRate = Object.prototype.hasOwnProperty.call(dividendRates, summaryYear)
+    ? dividendRates[summaryYear]
+    : (summaryYear === '2026' ? DIVIDEND_RATE_2026 : null);
+  const activeSummaryKey = isAdmin ? (summaryKey || memberOptions[0]?.[0] || '') : ('staff:' + (profile?.id || ''));
+  const memberRecords = records.filter(row => rowMemberKey(row) === activeSummaryKey);
+  const annualSummary = annualCreditUnionSummary(memberRecords, summaryYear, dividendRate, SHARE_VALUE);
+  const yearlyMemberSummaries = (isAdmin ? memberOptions : [[activeSummaryKey, profile?.full_name || profile?.email || 'My Contributions']])
+    .map(([key, name]) => {
+      const rows = records.filter(row => rowMemberKey(row) === key);
+      return { key, name, ...annualCreditUnionSummary(rows, summaryYear, dividendRate, SHARE_VALUE) };
+    });
+  const annualTotalDividend = dividendRate === null ? null
+    : yearlyMemberSummaries.reduce((sum, row) => sum + Number(row.dividend || 0), 0);
+  const selectedSummaryRows = memberRecords.filter(row => yearFromDate(row.contribution_month) === summaryYear);
+  const summaryMonths = MONTHS.map((label, index) => {
+    const mm = String(index + 1).padStart(2, '0');
+    const rows = selectedSummaryRows.filter(row => row.contribution_month?.slice(5, 7) === mm);
+    const amount = rows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    return { label, month: mm, amount, eligible: index < 10 };
+  });
+  function downloadDividendSummary() {
+    downloadCsv(`credit-union-dividend-summary-${summaryYear}.csv`, yearlyMemberSummaries.map(item => ({
+      member: item.name, year: summaryYear, opening_contributions: item.broughtForward,
+      contributions_this_year: item.thisYear, november_excluded: item.novemberExcluded,
+      december_excluded: item.decemberExcluded, eligible_balance: item.eligibleContributions,
+      share_value: SHARE_VALUE, eligible_shares: item.eligibleShares,
+      dividend_per_share: dividendRate ?? 'Not set', dividend_2026_or_selected_year: item.dividend ?? 'Not set',
+    })));
+  }
   const previewMatched = uploadPreview.filter((row) => row.matched).length; const previewTotal = uploadPreview.reduce((sum, row) => sum + row.amount, 0);
 
   return <section>
