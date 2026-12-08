@@ -57,6 +57,124 @@ function downloadTemplate() {
 }
 
 
+
+/**
+ * Report layout based on the supplied assessment-result table:
+ * assessment rows on the left; grade, final score and weights on the right.
+ * The sample's 40/60 weighting and example scores are NOT used, because
+ * Mezzo Maths reports use the approved 50/50 assessment/exam split.
+ */
+function drawAssessmentResultTable(doc: jsPDF, row: ReportDraft, result: NonNullable<ReturnType<typeof calculateReport>>) {
+  const left = 16;
+  const right = 194;
+  const split = 127;
+  const scoreCol = 96;
+  const maxCol = 113;
+  const top = 113;
+  const primaryHeight = 8;
+  const secondaryHeight = 8;
+  const bodyTop = top + primaryHeight + secondaryHeight;
+  const rowHeight = 6.75;
+  const bottom = bodyTop + 16 * rowHeight;
+  const blue: [number, number, number] = [18, 53, 111];
+  const slate: [number, number, number] = [60, 77, 99];
+  const sky: [number, number, number] = [91, 155, 204];
+
+  // Dark title band, exactly two major sections as in the supplied example.
+  doc.setFillColor(...slate);
+  doc.rect(left, top, right - left, primaryHeight, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  doc.text('Assessment Scores', left + 3, top + 5.5);
+  doc.text('Overall Result', (split + right) / 2, top + 5.5, { align: 'center' });
+
+  // Blue column headers and right-side summary header.
+  doc.setFillColor(...sky);
+  doc.rect(left, top + primaryHeight, right - left, secondaryHeight, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFontSize(8);
+  doc.text('Assessment', (left + scoreCol) / 2, bodyTop - 2.5, { align: 'center' });
+  doc.text('Score', (scoreCol + maxCol) / 2, bodyTop - 2.5, { align: 'center' });
+  doc.text('Max', (maxCol + split) / 2, bodyTop - 2.5, { align: 'center' });
+  doc.text('Summary', (split + right) / 2, bodyTop - 2.5, { align: 'center' });
+
+  const entries: [string, string, string][] = [
+    ...row.class_scores.map((value, i) => ['Classwork ' + (i + 1), marksNumber(value), '10']),
+    ...row.homework_scores.map((value, i) => ['Homework ' + (i + 1), marksNumber(value), '10']),
+    ...row.test_scores.map((value, i) => ['Class Test ' + (i + 1), marksNumber(value), '20']),
+    ['Class Score (Raw)', marks(result.raw), '120'],
+    ['Class Score (Weighted)', marks(result.classOutOf50), '50'],
+    ['Exam Score (Raw)', marks(Number(row.exam_score)), '100'],
+    ['Exam Score (Weighted)', marks(result.examOutOf50), '50'],
+    ['Final Total', marks(result.total), '100'],
+    ['Grade', result.grade, '-'],
+  ];
+
+  entries.forEach(([label, score, maximum], i) => {
+    const y = bodyTop + i * rowHeight;
+    if (i >= 10) {
+      doc.setFillColor(i === 14 ? 222 : 239, i === 14 ? 239 : 246, i === 14 ? 250 : 252);
+      doc.rect(left, y, split - left, rowHeight, 'F');
+    } else if (i % 2 === 0) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(left, y, split - left, rowHeight, 'F');
+    }
+    doc.setTextColor(i >= 10 ? 28 : 60, i >= 10 ? 58 : 74, i >= 10 ? 98 : 93);
+    doc.setFont('helvetica', i >= 10 ? 'bold' : 'normal'); doc.setFontSize(i >= 10 ? 8.3 : 8);
+    doc.text(label, left + 2.5, y + 4.6);
+    doc.text(score, (scoreCol + maxCol) / 2, y + 4.6, { align: 'center' });
+    doc.text(maximum, (maxCol + split) / 2, y + 4.6, { align: 'center' });
+  });
+
+  // Right summary: cream grade, mint total, three compact weighted result rows.
+  doc.setFillColor(255, 244, 207);
+  doc.rect(split, bodyTop, right - split, 41, 'F');
+  doc.setTextColor(...slate); doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+  doc.text('FINAL GRADE', (split + right) / 2, bodyTop + 11, { align: 'center' });
+  doc.setTextColor(...blue); doc.setFontSize(27);
+  doc.text(result.grade, (split + right) / 2, bodyTop + 30, { align: 'center' });
+
+  doc.setFillColor(225, 243, 241);
+  doc.rect(split, bodyTop + 41, right - split, 31, 'F');
+  doc.setTextColor(35, 104, 110); doc.setFontSize(9);
+  doc.text('FINAL TOTAL', (split + right) / 2, bodyTop + 50, { align: 'center' });
+  doc.setTextColor(9, 122, 118); doc.setFontSize(19);
+  doc.text(marks(result.total) + ' / 100', (split + right) / 2, bodyTop + 64, { align: 'center' });
+
+  const subRows = [
+    ['Class Weight', '0.50', '50%'],
+    ['Exam Weight', '0.50', '50%'],
+    ['Final Total (%)', marks(result.total), '%'],
+  ];
+  subRows.forEach(([title, value, suffix], i) => {
+    const y = bodyTop + 72 + i * 12;
+    doc.setFillColor(i % 2 === 0 ? 244 : 253, i % 2 === 0 ? 247 : 253, i % 2 === 0 ? 250 : 253);
+    doc.rect(split, y, right - split, 12, 'F');
+    doc.setTextColor(...slate);
+    doc.setFont('helvetica', i === 2 ? 'bold' : 'normal'); doc.setFontSize(8);
+    doc.text(title, split + 2, y + 7.5);
+    doc.text(value, 180, y + 7.5, { align: 'right' });
+    doc.text(suffix, 191.5, y + 7.5, { align: 'right' });
+  });
+
+  // Draw one consistent table grid over all coloured cells.
+  doc.setDrawColor(76, 90, 105);
+  doc.setLineWidth(0.25);
+  doc.rect(left, top, right - left, bottom - top);
+  doc.line(split, top, split, bottom);
+  doc.line(left, top + primaryHeight, right, top + primaryHeight);
+  doc.line(left, bodyTop, right, bodyTop);
+  doc.line(scoreCol, top + primaryHeight, scoreCol, bottom);
+  doc.line(maxCol, top + primaryHeight, maxCol, bottom);
+  for (let i = 1; i < entries.length; i++) {
+    const y = bodyTop + i * rowHeight;
+    doc.line(left, y, split, y);
+  }
+  for (const y of [bodyTop + 41, bodyTop + 72, bodyTop + 84, bodyTop + 96]) {
+    doc.line(split, y, right, y);
+  }
+  doc.line(183, bodyTop + 72, 183, bottom);
+}
+
 async function pdfForReports(rows: ReportDraft[], schoolName: string, logoUrl: string, teacherName: string) {
   if (!rows.length) return;
   let logo = mezzoLogoDataUrl;
@@ -120,45 +238,7 @@ async function pdfForReports(rows: ReportDraft[], schoolName: string, logoUrl: s
     doc.setDrawColor(215, 226, 241);
     doc.line(16, 109, 194, 109);
 
-    doc.setFillColor(234, 242, 252);
-    doc.roundedRect(16, 113, 178, 11, 2, 2, 'F');
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(18, 53, 111);
-    doc.text('ASSESSMENT SCORES', 20, 120.5);
-    doc.setFontSize(8); doc.text('MAX', 147, 120.5);
-    doc.text('RAW MARKS', 190, 120.5, { align: 'right' });
-
-    const scoreLines = [
-      ['Classwork (4 x 10)', '40', row.class_scores.map(marksNumber).join(' + ')],
-      ['Homework (4 x 10)', '40', row.homework_scores.map(marksNumber).join(' + ')],
-      ['Class tests (2 x 20)', '40', row.test_scores.map(marksNumber).join(' + ')],
-    ];
-    scoreLines.forEach(([label, maximum, raw], i) => {
-      const y = 135 + i * 12;
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(34, 46, 64);
-      doc.text(label, 20, y);
-      doc.text(maximum, 148, y);
-      doc.setFontSize(8.5); doc.text(raw, 190, y, { align: 'right' });
-      doc.setDrawColor(237, 241, 248); doc.line(20, y + 3.5, 190, y + 3.5);
-    });
-
-    const band = (title: string, value: string, top: number, pale: boolean) => {
-      if (pale) doc.setFillColor(231, 244, 245);
-      else doc.setFillColor(248, 250, 253);
-      doc.roundedRect(16, top, 178, 12, 2, 2, 'F');
-      doc.setFont('helvetica', 'bold'); doc.setTextColor(25, 36, 58); doc.setFontSize(9);
-      doc.text(title, 20, top + 7.7);
-      doc.text(value, 190, top + 7.7, { align: 'right' });
-    };
-    band('Total class score (raw)', marks(result.raw) + ' / 120', 162, false);
-    band('Total class score (weighted 50%)', marks(result.classOutOf50) + ' / 50', 176, true);
-    band('Examination score (raw)', marks(Number(row.exam_score)) + ' / 100', 190, false);
-    band('Examination score (weighted 50%)', marks(result.examOutOf50) + ' / 50', 204, true);
-
-    doc.setFillColor(18, 53, 111);
-    doc.roundedRect(16, 219, 178, 18, 3, 3, 'F');
-    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
-    doc.text('FINAL TOTAL', 22, 231);
-    doc.text(marks(result.total) + ' / 100      GRADE ' + result.grade, 188, 231, { align: 'right' });
+    drawAssessmentResultTable(doc, row, result);
 
     doc.setDrawColor(215, 226, 241);
     doc.roundedRect(16, 241, 178, 22, 2, 2);
