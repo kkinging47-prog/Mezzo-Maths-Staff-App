@@ -282,6 +282,59 @@ async function pdfForReports(rows: ReportDraft[], schoolName: string, logoUrl: s
 
 function marksNumber(value: string) { return marks(Number(value)); }
 
+// When the optional metadata migration has not been run, PostgREST rejects
+// even a NULL value for an unknown column. Retry without only the missing
+// optional column, rather than losing the student's assessment scores.
+type OptionalReportColumn = 'class_group' | 'student_ref';
+
+function missingOptionalReportColumn(error: { code?: string; message?: string } | null): OptionalReportColumn | null {
+  if (!error) return null;
+  const message = String(error.message || '');
+  if (error.code !== 'PGRST204' && !/schema cache/i.test(message)) return null;
+  for (const key of ['class_group', 'student_ref'] as const) {
+    if (message.includes("'" + key + "'")) return key;
+  }
+  return null;
+}
+
+async function writeReportCard(
+  input: ReturnType<typeof reportPayload> | ReturnType<typeof reportPayload>[],
+  updateId?: string,
+): Promise<OptionalReportColumn[]> {
+  const excluded = new Set<OptionalReportColumn>();
+  const cleanse = (value: ReturnType<typeof reportPayload>): Record<string, unknown> => {
+    const row: Record<string, unknown> = { ...value };
+    excluded.forEach(column => { delete row[column]; });
+    return row;
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let error: { code?: string; message: string } | null = null;
+    if (updateId) {
+      if (Array.isArray(input)) throw new Error('Cannot update multiple report cards with a single report ID.');
+      const { created_by: _creator, ...changes } = cleanse(input);
+      const result = await supabase.from('student_report_cards')
+        .update({ ...changes, updated_at: new Date().toISOString() }).eq('id', updateId);
+      error = result.error;
+    } else {
+      const value = Array.isArray(input) ? input.map(cleanse) : cleanse(input);
+      const result = await supabase.from('student_report_cards').insert(value);
+      error = result.error;
+    }
+    if (!error) return Array.from(excluded);
+    const missing = missingOptionalReportColumn(error);
+    if (!missing || excluded.has(missing)) throw error;
+    excluded.add(missing);
+  }
+  throw new Error('Report card save failed after checking optional fields.');
+}
+
+function missingMetadataWarning(columns: OptionalReportColumn[], rows: ReportDraft[]): string {
+  const omitted = columns.filter(column => rows.some(row => Boolean(row[column]?.trim())));
+  if (!omitted.length) return '';
+  const names = omitted.map(column => column === 'class_group' ? 'Class Group' : 'Student Reference');
+  return ' However, ' + names.join(' and ') + ' could not be stored because the database is missing optional columns. An administrator should run the Report Card Metadata SQL in Supabase.';
+}
+
 export function ReportCards() {
   const { profile } = useAuth();
   const companyLogo = useCompanyLogo();
@@ -359,12 +412,8 @@ export function ReportCards() {
       const payload = reportPayload(draft, profile.id);
       const duplicate = saved.find(row => sameReport(draft, row) && row.id !== draft.id);
       if (duplicate) throw new Error('A saved report already exists for this student, subject, class and term. Edit that saved report instead.');
-      const { created_by, ...changes } = payload;
-      const response = draft.id
-        ? await supabase.from('student_report_cards').update({ ...changes, updated_at: new Date().toISOString() }).eq('id', draft.id)
-        : await supabase.from('student_report_cards').insert(payload);
-      if (response.error) throw response.error;
-      setNotice({ type: 'success', text: draft.id ? 'Student report updated.' : 'Student report saved.' });
+      const excluded = await writeReportCard(payload, draft.id);
+      setNotice({ type: 'success', text: (draft.id ? 'Student report updated.' : 'Student report saved.') + missingMetadataWarning(excluded, [draft]) });
       setDraft(emptyReport(schoolId, academicYear, term));
       await refreshSaved();
     } catch (error: any) {
@@ -428,19 +477,19 @@ export function ReportCards() {
         if (found) updates.push({ id: found.id, draft: row });
         else newRows.push(reportPayload(row, profile.id));
       }
+      const omitted = new Set<OptionalReportColumn>();
       for (let i = 0; i < newRows.length; i += 25) {
         const batch = newRows.slice(i, i + 25);
-        const { error } = await supabase.from('student_report_cards').insert(batch);
-        if (error) throw error;
+        const ignored = await writeReportCard(batch);
+        ignored.forEach(column => omitted.add(column));
         finished += batch.length;
       }
       for (const record of updates) {
-        const { created_by, ...changes } = reportPayload(record.draft, profile.id);
-        const { error } = await supabase.from('student_report_cards').update({ ...changes, updated_at: new Date().toISOString() }).eq('id', record.id);
-        if (error) throw error;
+        const ignored = await writeReportCard(reportPayload(record.draft, profile.id), record.id);
+        ignored.forEach(column => omitted.add(column));
         finished += 1;
       }
-      setNotice({ type: 'success', text: `${finished} records saved (${updates.length} updated, ${newRows.length} new).` });
+      setNotice({ type: 'success', text: `${finished} records saved (${updates.length} updated, ${newRows.length} new).` + missingMetadataWarning(Array.from(omitted), imported) });
       setImported([]); await refreshSaved();
     } catch (error: any) {
       setNotice({ type: 'error', text: `${finished} records saved before the error: ${error.message || 'Upload failed'}. Refresh records before retrying.` });
