@@ -197,8 +197,10 @@ export function CreditUnion() {
     records.forEach(row => { const key = rowMemberKey(row); if (key && !key.endsWith(':')) map.set(key, rowMemberName(row)); });
     return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
   }, [records]);
+  // Always expose 2025 and 2026, even if this staff member's historical
+  // contributions have not yet been imported or linked to their profile.
   const availableYears = useMemo(() => Array.from(new Set([
-    '2026', String(new Date().getFullYear()),
+    '2025', '2026', String(new Date().getFullYear()),
     ...records.map(row => yearFromDate(row.contribution_month)).filter(Boolean),
   ])).sort((a, b) => b.localeCompare(a)), [records]);
   const dividendRate = Object.prototype.hasOwnProperty.call(dividendRates, summaryYear)
@@ -214,6 +216,13 @@ export function CreditUnion() {
     });
   const annualTotalDividend = dividendRate === null ? null
     : yearlyMemberSummaries.reduce((sum, row) => sum + Number(row.dividend || 0), 0);
+  const memberYearHistory = availableYears.map(year => {
+    const yearRows = memberRecords.filter(row => yearFromDate(row.contribution_month) === year);
+    const yearContribution = yearRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    const yearEndBalance = memberRecords.filter(row => yearFromDate(row.contribution_month) <= year)
+      .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    return { year, yearContribution, yearEndBalance, recordCount: yearRows.length };
+  });
   const selectedSummaryRows = memberRecords.filter(row => yearFromDate(row.contribution_month) === summaryYear);
   const summaryMonths = MONTHS.map((label, index) => {
     const mm = String(index + 1).padStart(2, '0');
@@ -260,7 +269,22 @@ export function CreditUnion() {
         </label>
         <button className="primary" type="submit" disabled={busy}>Save Rate for {summaryYear}</button>
       </form>}
-      {memberRecords.length === 0 && <p className="status info">No contributions have been recorded for this member. Enter previous years' contributions before issuing dividends.</p>}
+      {memberRecords.length === 0 && <p className="status info">No contributions have been recorded for this member. Ask an administrator to check historical contributions before issuing dividends.</p>}
+      <h3>Year-by-Year Contribution History</h3>
+      <p className="hint">2025 and 2026 are shown separately. Year-end balance includes earlier years' contributions; it is not an additional payment.</p>
+      <div className="grid two">
+        {memberYearHistory.map(yearInfo => <div className="metric-card" key={yearInfo.year}>
+          <span>{yearInfo.year} Contribution Summary</span>
+          <strong>{yearInfo.recordCount ? money(yearInfo.yearContribution) : 'No records found'}</strong>
+          <span>{yearInfo.recordCount
+            ? `${yearInfo.recordCount} saved record(s) | Year-end balance: ${money(yearInfo.yearEndBalance)}`
+            : 'Historical contributions may need to be imported or linked to the staff account.'}</span>
+          <button type="button" className="small-button" onClick={() => setSummaryYear(yearInfo.year)}>
+            View {yearInfo.year} Details
+          </button>
+        </div>)}
+      </div>
+      {selectedSummaryRows.length === 0 && <p className="status info">There are no saved {summaryYear} contribution entries for this member. This does not confirm that no contributions were made. An administrator should check the original records and ensure the correct staff account was selected during import.</p>}
       <div className="credit-dividend-summary-grid">
         <div className="metric-card"><span>Opening Balance</span><strong>{money(annualSummary.broughtForward)}</strong></div>
         <div className="metric-card"><span>Contributed in {summaryYear}</span><strong>{money(annualSummary.thisYear)}</strong></div>
