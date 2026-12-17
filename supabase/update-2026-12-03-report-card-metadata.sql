@@ -12,3 +12,15 @@ alter table public.student_report_cards
 
 -- Optional class group and reference are displayed in the PDF and imported from Excel.
 -- No school-generated reference is invented; blank values stay blank.
+
+
+-- Ask Supabase PostgREST to refresh its schema cache after adding columns.
+notify pgrst, 'reload schema';
+
+-- Confirm both optional columns are available:
+select column_name, data_type, is_nullable
+from information_schema.columns
+where table_schema = 'public'
+  and table_name = 'student_report_cards'
+  and column_name in ('class_group', 'student_ref')
+order by column_name;
