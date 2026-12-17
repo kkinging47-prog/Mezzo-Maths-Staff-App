@@ -230,8 +230,14 @@ async function pdfForReports(rows: ReportDraft[], schoolName: string, logoUrl: s
     field('School', schoolName, 16, 53);
     field('Student name', row.student_name, 111, 53);
     field('Year / Class', row.class_name, 16, 68);
-    field('Class group', row.class_group.trim() || 'Not specified', 111, 68);
-    field('Student reference', row.student_ref.trim() || 'Not specified', 16, 83);
+    // Not every school has class groups. Skip the field completely when blank.
+    // Saved historical reports may also omit the class_group property.
+    if (row.class_group?.trim()) {
+      field('Class group', row.class_group.trim(), 111, 68);
+    }
+    if (row.student_ref?.trim()) {
+      field('Student reference', row.student_ref.trim(), 16, 83);
+    }
     field('Subject', 'Mezzo Maths', 111, 83);
     field('Academic year', row.academic_year, 16, 98);
     field('Term', row.term, 111, 98);
@@ -443,7 +449,11 @@ export function ReportCards() {
   }
 
   async function printRows(rows: (ReportDraft | SavedReport)[]) {
-    const valid: ReportDraft[] = rows.map(row => 'created_by' in row ? toDraft(row as SavedReport) : row as ReportDraft);
+    const valid: ReportDraft[] = rows.map(row => {
+      const draft = 'created_by' in row ? toDraft(row as SavedReport) : row as ReportDraft;
+      // Accept older reports and manual entries that have no optional group.
+      return { ...draft, class_group: draft.class_group ?? '', student_ref: draft.student_ref ?? '' };
+    });
     const problem = valid.find(item => Boolean(validateReport(item)));
     if (problem) { setNotice({ type: 'error', text: validateReport(problem) || 'Invalid report.' }); return; }
     setBusy(true);
@@ -496,8 +506,8 @@ export function ReportCards() {
         <label>Student Full Name<input required value={draft.student_name} onChange={e => setDraft({ ...draft, student_name: e.target.value })} placeholder="Student full name" /></label>
         <label>Year / Class<input required value={draft.class_name} onChange={e => setDraft({ ...draft, class_name: e.target.value })} placeholder="e.g. Year 3 or Primary 5" /></label>
         <label>Subject<input value="Mezzo Maths" disabled /></label>
-        <label>Class Group (optional)<input value={draft.class_group} onChange={e => setDraft({ ...draft, class_group: e.target.value })} placeholder="e.g. Marigold" /></label>
-        <label>Student Ref (optional)<input value={draft.student_ref} onChange={e => setDraft({ ...draft, student_ref: e.target.value })} placeholder="School ID, if available" /></label>
+        <label>Class Group (optional)<input value={draft.class_group ?? ''} onChange={e => setDraft({ ...draft, class_group: e.target.value })} placeholder="e.g. Marigold" /></label>
+        <label>Student Ref (optional)<input value={draft.student_ref ?? ''} onChange={e => setDraft({ ...draft, student_ref: e.target.value })} placeholder="School ID, if available" /></label>
       </div>
       {assessmentFields.map(group => <div key={group.key} className="report-score-group">
         <h3>{group.title} <span className="hint">({group.count} scores, each out of {group.max})</span></h3>
