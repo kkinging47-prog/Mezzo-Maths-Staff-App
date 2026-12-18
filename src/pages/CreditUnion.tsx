@@ -34,6 +34,10 @@ export function CreditUnion() {
   const [staff, setStaff] = useState<Profile[]>([]);
   const [records, setRecords] = useState<any[]>([]);
   const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
+  const [unlinkedSearch, setUnlinkedSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [page, setPage] = useState(1);
   const [summaryKey, setSummaryKey] = useState('');
@@ -51,30 +55,58 @@ export function CreditUnion() {
 
   async function load() {
     if (!profile) return;
+    setLoading(true);
+    setLoadError('');
+    setMessage('');
     const select = '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)';
-    const { data: rateRows, error: rateError } = await supabase.from('company_settings')
-      .select('key,value').like('key', 'credit_union_dividend_rate_%');
-    if (!rateError) {
-      const nextRates: Record<string, number> = {};
-      (rateRows || []).forEach((row: any) => {
-        const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
-        const value = Number(row.value);
-        if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
-      });
-      setDividendRates(nextRates);
-    }
-    if (isAdmin) {
-      const [{ data: staffRows }, { data, error }] = await Promise.all([
-        supabase.from('profiles').select('*').neq('status', 'left').order('full_name'),
-        supabase.from('credit_union_contributions').select(select).order('contribution_month', { ascending: false }).order('created_at', { ascending: false }).limit(5000),
+    try {
+      const [{ data: rateRows, error: rateError }, staffResult] = await Promise.all([
+        supabase.from('company_settings').select('key,value').like('key', 'credit_union_dividend_rate_%'),
+        isAdmin
+          ? supabase.from('profiles').select('*').neq('status', 'left').order('full_name')
+          : Promise.resolve({ data: [] as Profile[], error: null }),
       ]);
-      const staffList = (staffRows || []) as Profile[];
-      setStaff(staffList);
-      if (!form.staff_id && staffList[0]) setForm((prev) => ({ ...prev, staff_id: staffList[0].id }));
-      if (error) setMessage(error.message); else { setRecords(data || []); if (!summaryKey && data?.[0]) setSummaryKey(rowMemberKey(data[0])); }
-    } else {
-      const { data, error } = await supabase.from('credit_union_contributions').select(select).eq('staff_id', profile.id).order('contribution_month', { ascending: false }).limit(1000);
-      if (error) setMessage(error.message); else setRecords(data || []);
+      if (!rateError) {
+        const nextRates: Record<string, number> = {};
+        (rateRows || []).forEach((row: any) => {
+          const year = String(row.key || '').replace('credit_union_dividend_rate_', '');
+          const value = Number(row.value);
+          if (/^[0-9]{4}$/.test(year) && Number.isFinite(value) && value > 0) nextRates[year] = value;
+        });
+        setDividendRates(nextRates);
+      }
+      if (staffResult.error) throw staffResult.error;
+      if (isAdmin) {
+        const staffList = (staffResult.data || []) as Profile[];
+        setStaff(staffList);
+        if (!form.staff_id && staffList[0]) setForm(prev => ({ ...prev, staff_id: staffList[0].id }));
+      }
+      // Avoid silently truncating histories when the Supabase response cap is 1,000.
+      const allRows: any[] = [];
+      const pageSize = 900;
+      for (let offset = 0; ; offset += pageSize) {
+        let query = supabase.from('credit_union_contributions').select(select)
+          .order('contribution_month', { ascending: false })
+          .order('created_at', { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (!isAdmin) query = query.eq('staff_id', profile.id);
+        const { data, error } = await query;
+        if (error) throw error;
+        const batch = data || [];
+        allRows.push(...batch);
+        if (batch.length < pageSize) break;
+        if (offset >= 45000) throw new Error('More than 45,000 records found. Ask an administrator to review the contribution history before issuing dividends.');
+      }
+      setRecords(allRows);
+      if (isAdmin) {
+        setSummaryKey(prev => prev && allRows.some(row => rowMemberKey(row) === prev) ? prev : (allRows[0] ? rowMemberKey(allRows[0]) : ''));
+      }
+    } catch (error: any) {
+      const description = error?.message || 'Unable to retrieve credit union contributions.';
+      setLoadError(description);
+      setRecords([]);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -185,7 +217,62 @@ export function CreditUnion() {
   }
 
   async function deleteContribution(id: string) { if (!isAdmin) return; setBusy(true); setMessage(''); const { error } = await supabase.from('credit_union_contributions').delete().eq('id', id); setBusy(false); if (error) setMessage(error.message); else { setMessage('Contribution removed.'); await load(); } }
+  async function linkHistoricalMember(groupKey: string, sourceName: string) {
+    if (!isAdmin) return;
+    const staffId = linkTargets[groupKey];
+    const target = staff.find(member => member.id === staffId);
+    if (!target || !staffId) { setMessage('Select the correct staff account before linking contributions.'); return; }
+    const externalRows = records.filter(row => row.member_type === 'external'
+      && !row.staff_id && normalize(row.external_name || '') === groupKey);
+    if (!externalRows.length) { setMessage('No external contributions remain under this name.'); return; }
+    const existingMonths = new Set(records.filter(row => row.staff_id === staffId).map(row => monthOnly(row.contribution_month)));
+    const overlapping = externalRows.filter(row => existingMonths.has(monthOnly(row.contribution_month)));
+    if (overlapping.length) {
+      setMessage('Cannot link ' + sourceName + ': ' + overlapping.length
+        + ' month(s) already have contributions for ' + (target.full_name || target.email)
+        + '. Resolve duplicates manually before linking to prevent double-counting.');
+      return;
+    }
+    const total = externalRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+    if (!window.confirm('Link ' + externalRows.length + ' existing contribution record(s) for '
+      + sourceName + ' (total ' + money(total) + ') to the staff account '
+      + (target.full_name || target.email) + '?\\n\\nCheck the member identity carefully. This does not create additional contributions.')) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const ids = externalRows.map(row => row.id);
+      const { data, error } = await supabase.from('credit_union_contributions')
+        .update({ member_type: 'staff', staff_id: staffId, external_name: null })
+        .in('id', ids).eq('member_type', 'external').is('staff_id', null).select('id');
+      if (error) throw error;
+      if ((data || []).length !== ids.length) throw new Error('Only ' + (data || []).length + ' of ' + ids.length
+        + ' expected records were linked. Please review the records before any further import.');
+      await load();
+      setMessage('Linked ' + ids.length + ' existing records to ' + (target.full_name || target.email)
+        + '. The staff member can now refresh Credit Union to see their contributions.');
+    } catch (error: any) {
+      setMessage(error?.message || 'Unable to link historical contributions. Check the administrator permissions.');
+    } finally { setBusy(false); }
+  }
+
   function exportCsv() { downloadCsv('credit-union-contributions.csv', records.map((row) => ({ member_type: row.member_type || 'staff', member: rowMemberName(row), position: row.staff?.position, month: row.contribution_month, number_of_shares: sharesFromRow(row), share_value: row.share_value || SHARE_VALUE, contribution_amount: row.amount, dividend_per_share: row.dividend_per_share, dividend_amount: row.dividend_amount, type: row.contribution_type, notes: row.notes, created_at: row.created_at }))); }
+
+  const unlinkedGroups = useMemo(() => {
+    if (!isAdmin) return [];
+    const map = new Map<string, { key: string; name: string; count: number; total: number; years: Set<string> }>();
+    records.filter(row => row.member_type === 'external' && !row.staff_id && row.external_name)
+      .forEach(row => {
+        const key = normalize(row.external_name || '');
+        if (!key) return;
+        const entry = map.get(key) || { key, name: row.external_name, count: 0, total: 0, years: new Set<string>() };
+        entry.count += 1;
+        entry.total += Number(row.amount || 0);
+        entry.years.add(yearFromDate(row.contribution_month));
+        map.set(key, entry);
+      });
+    return Array.from(map.values()).filter(group => normalize(group.name).includes(normalize(unlinkedSearch)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [isAdmin, records, unlinkedSearch]);
 
   const total = records.reduce((sum, row) => sum + Number(row.amount || 0), 0);
   const totalShares = records.reduce((sum, row) => sum + sharesFromRow(row), 0);
@@ -244,8 +331,49 @@ export function CreditUnion() {
   return <section>
     <div className="page-header"><div><h1>Credit Union Contributions</h1><p>Manual entries now use month only. Each share is GHS 20.</p></div>{isAdmin && <button className="primary" onClick={exportCsv}>Download CSV</button>}</div>
     {message && <div className="status info">{message}</div>}
+    {loading && <div className="status info" role="status">Loading contribution history...</div>}
+    {loadError && <div className="status error" role="alert">Could not load contribution records: {loadError}. These figures must not be treated as a confirmed zero balance. <button type="button" className="secondary" onClick={() => load()}>Retry</button></div>}
     <div className="grid four"><div className="metric-card"><span>{isAdmin ? 'Total Contributions' : 'My Total Contributions'}</span><strong>{money(total)}</strong></div><div className="metric-card"><span>Total Shares</span><strong>{totalShares.toFixed(2)}</strong></div><div className="metric-card"><span>{summaryYear} Dividend</span><strong>{annualTotalDividend === null ? 'Rate not set' : money(annualTotalDividend)}</strong></div><div className="metric-card"><span>This Month</span><strong>{money(monthTotal)}</strong></div></div>
     {isAdmin && <div className="panel form-grid"><h2>Excel Template Upload</h2><p className="hint">Download the template, enter amounts under JAN–DEC, and use the Year column for 2025 or 2026.</p><div className="grid three"><label>Default Year<input value={uploadYear} onChange={(e) => setUploadYear(e.target.value)} /></label><label>Dividend Per Share<input type="number" min="0" step="0.01" value={uploadDividendPerShare} onChange={(e) => setUploadDividendPerShare(e.target.value)} /></label><div className="button-row"><button type="button" className="primary" onClick={downloadTemplate}>Download App Template</button></div></div><label>Upload Filled Template<input type="file" accept=".xlsx,.xls,.csv" onChange={previewUpload} /></label>{uploadErrors.length > 0 && <div className="status error"><strong>Unmatched staff names:</strong> {uploadErrors.join(', ')}</div>}{uploadPreview.length > 0 && <div><div className="grid three"><div className="metric-card"><span>Preview Rows</span><strong>{uploadPreview.length}</strong></div><div className="metric-card"><span>Ready to Save</span><strong>{previewMatched}</strong></div><div className="metric-card"><span>Preview Total</span><strong>{money(previewTotal)}</strong></div></div><div className="button-row"><button className="primary" disabled={busy || previewMatched === 0} onClick={importPreview}>{busy ? 'Saving...' : 'Save Preview'}</button><button className="small-button" onClick={() => { setUploadPreview([]); setUploadErrors([]); }}>Clear Preview</button></div></div>}</div>}
+    {isAdmin && <div className="panel form-grid" id="credit-union-reconcile">
+      <div className="section-title-row">
+        <div>
+          <h2>Link Historical Credit Union Records to Staff</h2>
+          <p className="hint">Use this when a staff member's contributions are missing because they were imported under an external-member name. Verify the name, year and totals first. Genuine external members should remain unchanged.</p>
+        </div>
+        <button type="button" className="secondary" onClick={() => load()} disabled={loading || busy}>Refresh All Records</button>
+      </div>
+      <label>Search externally recorded members
+        <input value={unlinkedSearch} onChange={event => setUnlinkedSearch(event.target.value)}
+          placeholder="e.g. Caleb Odei" />
+      </label>
+      {unlinkedGroups.length === 0 && <div className="status info">
+        No unlinked external-member records match this search. If a staff member has no contributions,
+        check the original spreadsheet and import the verified historical records using the Excel upload above.
+        Do not add the same historical amount twice.
+      </div>}
+      {unlinkedGroups.length > 0 && <div className="table-card compact-table">
+        <table>
+          <thead><tr><th>Recorded Name</th><th>Years</th><th>Entries</th><th>Total</th><th>Correct Staff Account</th><th>Action</th></tr></thead>
+          <tbody>{unlinkedGroups.map(group => <tr key={group.key}>
+            <td><strong>{group.name}</strong></td>
+            <td>{Array.from(group.years).sort().join(', ')}</td>
+            <td>{group.count}</td>
+            <td>{money(group.total)}</td>
+            <td><select value={linkTargets[group.key] || ''} aria-label={'Staff account for ' + group.name}
+              onChange={event => setLinkTargets(prev => ({ ...prev, [group.key]: event.target.value }))}>
+              <option value="">Select verified staff...</option>
+              {staff.filter(item => item.role !== 'admin').map(item =>
+                <option key={item.id} value={item.id}>{item.full_name || item.email} ({item.staff_no || item.email || 'Staff'})</option>)}
+            </select></td>
+            <td><button type="button" className="primary small-button"
+              disabled={busy || !linkTargets[group.key]}
+              onClick={() => linkHistoricalMember(group.key, group.name)}>Link Existing Records</button></td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+      <p className="hint">Linking updates only the member association; it does not add new contribution amounts or change dividends. If the records do not exist anywhere in the app, import them from the verified source document first.</p>
+    </div>}
     {isAdmin && <form className="panel form-grid" onSubmit={addContribution}><h2>Add Contribution Manually</h2><div className="grid two"><label>Member Type<select value={form.member_type} onChange={(e) => setForm({ ...form, member_type: e.target.value as MemberType })}><option value="staff">Staff Member</option><option value="external">Non-staff Member</option></select></label>{form.member_type === 'staff' ? <label>Staff<select value={form.staff_id} onChange={(e) => setForm({ ...form, staff_id: e.target.value })}>{staff.map((person) => <option key={person.id} value={person.id}>{person.full_name || person.email}</option>)}</select></label> : <label>External Member Name<input value={form.external_name} onChange={(e) => setForm({ ...form, external_name: e.target.value })} /></label>}<label>Contribution Month<input type="month" value={form.contribution_month} onChange={(e) => setForm({ ...form, contribution_month: e.target.value })} required /></label><label>Number of Shares<input type="number" min="0" step="0.01" value={form.number_of_shares} onChange={(e) => setForm({ ...form, number_of_shares: e.target.value })} required /></label><label>Share Value<input value="GHS 20.00" disabled /></label><label>Contribution Amount<input value={money(calculated.amount)} disabled /></label><label>Dividend Amount Per Share<input type="number" min="0" step="0.01" value={form.dividend_per_share} onChange={(e) => setForm({ ...form, dividend_per_share: e.target.value })} /></label><label>Total Dividend<input value={money(calculated.dividendAmount)} disabled /></label><label>Type<select value={form.contribution_type} onChange={(e) => setForm({ ...form, contribution_type: e.target.value })}><option value="monthly">Monthly Contribution</option><option value="old_record">Old / Past Years Record</option><option value="top_up">Top Up</option><option value="adjustment">Adjustment</option></select></label></div><label>Notes<textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label><button className="primary" disabled={busy}>{busy ? 'Saving...' : 'Save Contribution'}</button></form>}
 
     <div className="panel form-grid">
@@ -269,7 +397,7 @@ export function CreditUnion() {
         </label>
         <button className="primary" type="submit" disabled={busy}>Save Rate for {summaryYear}</button>
       </form>}
-      {memberRecords.length === 0 && <p className="status info">No contributions have been recorded for this member. Ask an administrator to check historical contributions before issuing dividends.</p>}
+      {!loading && !loadError && memberRecords.length === 0 && <p className="status info">No contribution records are linked to this staff account. This does not mean there was no contribution. An administrator should check historical entries and reconcile any external-member records with the correct staff account before entering duplicate amounts.</p>}
       <h3>Year-by-Year Contribution History</h3>
       <p className="hint">2025 and 2026 are shown separately. Year-end balance includes earlier years' contributions; it is not an additional payment.</p>
       <div className="grid two">
@@ -284,7 +412,7 @@ export function CreditUnion() {
           </button>
         </div>)}
       </div>
-      {selectedSummaryRows.length === 0 && <p className="status info">There are no saved {summaryYear} contribution entries for this member. This does not confirm that no contributions were made. An administrator should check the original records and ensure the correct staff account was selected during import.</p>}
+      {!loading && !loadError && selectedSummaryRows.length === 0 && <p className="status info">No {summaryYear} contribution entries are linked to this account. Check the original contribution sheet and any records imported as external members before adding amounts.</p>}
       <div className="credit-dividend-summary-grid">
         <div className="metric-card"><span>Opening Balance</span><strong>{money(annualSummary.broughtForward)}</strong></div>
         <div className="metric-card"><span>Contributed in {summaryYear}</span><strong>{money(annualSummary.thisYear)}</strong></div>
