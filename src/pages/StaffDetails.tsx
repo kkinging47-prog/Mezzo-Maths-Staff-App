@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { StatusMessage } from '../components/StatusMessage';
+import { AdminStaffManager } from '../components/AdminStaffManager';
 import { useAuth } from '../lib/auth';
 import { downloadCsv } from '../lib/images';
 import { supabase } from '../lib/supabase';
@@ -112,7 +113,7 @@ export function StaffDetails() {
   if (!isAdmin) return <section><div className="empty">This page is for admin only.</div></section>;
 
   return <section>
-    <div className="page-header"><div><h1>Staff Details</h1><p>View individual staff records, assigned schools, and whether bank or MoMo details have been collected.</p></div><button className="primary" onClick={exportStaffDetails}>Download CSV</button></div>
+    <div className="page-header"><div><h1>Staff Details & Account Management</h1><p>View or edit staff records, reset login passwords, and maintain bank and MoMo information in one place.</p></div><button className="primary" onClick={exportStaffDetails}>Download CSV</button></div>
     <StatusMessage message={message} type={type} />
 
     <div className="grid four">
@@ -124,7 +125,7 @@ export function StaffDetails() {
 
     <div className="grid two">
       <div className="panel form-grid">
-        <h2>Find Staff</h2>
+        <h2>Select Staff to View or Edit</h2>
         <label>Search<input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, email, staff no, position" /></label>
         <label>Select Staff<select value={selectedId} onChange={(e) => selectStaff(e.target.value)}>{filteredStaff.map((row) => <option key={row.id} value={row.id}>{staffLabel(row)} {row.staff_no ? `(${row.staff_no})` : ''}</option>)}</select></label>
         {selectedStaff && <div className="approval-card">
@@ -154,9 +155,21 @@ export function StaffDetails() {
       </form>
     </div>
 
+    <div id="staff-full-editor">
+      {selectedStaff ? <AdminStaffManager
+        editOnly
+        selectedStaffId={selectedId}
+        staff={staff as Profile[]}
+        currentUserId={profile?.id}
+        onChanged={loadData}
+        onSuccess={(text) => { setType('success'); setMessage(text); }}
+        onError={(error) => { setType('error'); setMessage(error?.message || 'Staff update failed.'); }}
+      /> : <div className="panel"><p className="hint">Select a staff member above to edit their full record or reset their password.</p></div>}
+    </div>
+
     <div className="panel">
       <h2>All Staff Summary</h2>
-      <div className="table-card compact-table"><table><thead><tr><th>Staff</th><th>Position</th><th>Assigned Schools</th><th>Bank</th><th>MoMo</th><th>Action</th></tr></thead><tbody>{filteredStaff.map((row) => <tr key={row.id}><td><strong>{staffLabel(row)}</strong><br /><span className="muted">{row.staff_no || row.email || '-'}</span></td><td>{row.position || '-'}<br /><span className="muted">{row.department || '-'}</span></td><td>{(schoolMap[row.id] || []).join(', ') || 'No school assigned'}</td><td><span className={`pill ${hasBank(row) ? 'approved' : ''}`}>{hasBank(row) ? 'Collected' : 'Missing'}</span></td><td><span className={`pill ${hasMomo(row) ? 'approved' : ''}`}>{hasMomo(row) ? 'Collected' : 'Missing'}</span></td><td><button type="button" className="secondary" onClick={() => selectStaff(row.id)}>Open</button></td></tr>)}</tbody></table></div>
+      <div className="table-card compact-table"><table><thead><tr><th>Staff</th><th>Position</th><th>Assigned Schools</th><th>Bank</th><th>MoMo</th><th>Action</th></tr></thead><tbody>{filteredStaff.map((row) => <tr key={row.id}><td><strong>{staffLabel(row)}</strong><br /><span className="muted">{row.staff_no || row.email || '-'}</span></td><td>{row.position || '-'}<br /><span className="muted">{row.department || '-'}</span></td><td>{(schoolMap[row.id] || []).join(', ') || 'No school assigned'}</td><td><span className={`pill ${hasBank(row) ? 'approved' : ''}`}>{hasBank(row) ? 'Collected' : 'Missing'}</span></td><td><span className={`pill ${hasMomo(row) ? 'approved' : ''}`}>{hasMomo(row) ? 'Collected' : 'Missing'}</span></td><td><button type="button" className="secondary" onClick={() => { selectStaff(row.id); document.getElementById('staff-full-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>Edit Full Details</button></td></tr>)}</tbody></table></div>
     </div>
   </section>;
 }
