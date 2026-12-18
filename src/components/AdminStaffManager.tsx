@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { PasswordInput } from './PasswordInput';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../types';
@@ -65,15 +65,32 @@ interface AdminStaffManagerProps {
   onChanged: () => Promise<void> | void;
   onSuccess: (message: string) => void;
   onError: (error: any) => void;
+  /** Reuse the secure admin staff editor without the create/delete controls. */
+  editOnly?: boolean;
+  selectedStaffId?: string;
 }
 
-export function AdminStaffManager({ staff, currentUserId, onChanged, onSuccess, onError }: AdminStaffManagerProps) {
+export function AdminStaffManager({ staff, currentUserId, onChanged, onSuccess, onError, editOnly = false, selectedStaffId }: AdminStaffManagerProps) {
   const [newStaffForm, setNewStaffForm] = useState(emptyStaffForm);
   const [editStaffId, setEditStaffId] = useState('');
   const [editStaffForm, setEditStaffForm] = useState<StaffForm>(emptyStaffForm);
   const [staffSearch, setStaffSearch] = useState('');
   const [quickStaffId, setQuickStaffId] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Staff Details selects the record; keep the full editor in sync with it.
+  // Temporary passwords are never copied from the database into this form.
+  useEffect(() => {
+    if (!editOnly) return;
+    const selected = staff.find(row => row.id === selectedStaffId);
+    if (selected) {
+      setEditStaffId(selected.id);
+      setEditStaffForm(toStaffForm(selected));
+    } else {
+      setEditStaffId('');
+      setEditStaffForm(emptyStaffForm);
+    }
+  }, [editOnly, selectedStaffId, staff]);
 
   const filteredStaff = useMemo(() => {
     const query = normalize(staffSearch);
@@ -179,20 +196,20 @@ export function AdminStaffManager({ staff, currentUserId, onChanged, onSuccess, 
 
   return <>
     {editStaffId && <form className="panel form-grid staff-admin-panel" onSubmit={saveEditedStaff}>
-      <h2>Edit Saved Staff Details</h2>
-      <p className="hint">Update the staff record, SSNIT number, login email, role, department, position, or set a new temporary password.</p>
+      <h2>{editOnly ? 'Edit Full Staff Record' : 'Edit Saved Staff Details'}</h2>
+      <p className="hint">Update staff name, login email, temporary password, staff number, SSNIT, employment details, contact details, role and status. Leave the temporary password blank to keep the existing password.</p>
       {staffFields(editStaffForm, setEditStaffForm, 'edit')}
-      <div className="button-row"><button className="primary" disabled={busy}>{busy ? 'Saving changes...' : 'Save Staff Changes'}</button><button type="button" className="secondary" onClick={cancelEdit}>Cancel</button></div>
+      <div className="button-row"><button className="primary" disabled={busy}>{busy ? 'Saving changes...' : 'Save Staff Changes'}</button>{!editOnly && <button type="button" className="secondary" onClick={cancelEdit}>Cancel</button>}</div>
     </form>}
 
-    <form className="panel form-grid staff-admin-panel" onSubmit={createStaff}>
+    {!editOnly && <form className="panel form-grid staff-admin-panel" onSubmit={createStaff}>
       <h2>Add Staff Account</h2>
       <p className="hint">Create the staff login here. Set an initial password for them; they can change their email and password later from My Details.</p>
       {staffFields(newStaffForm, setNewStaffForm, 'create')}
       <button className="primary" disabled={busy}>{busy ? 'Saving staff...' : 'Create Staff Login'}</button>
-    </form>
+    </form>}
 
-    <div className="panel staff-admin-panel">
+    {!editOnly && <div className="panel staff-admin-panel">
       <h2>Staff List</h2>
       <p className="hint">Search or use the quick selector to jump directly to a staff member instead of scrolling through the full list.</p>
       <div className="grid two staff-search-tools">
@@ -202,6 +219,6 @@ export function AdminStaffManager({ staff, currentUserId, onChanged, onSuccess, 
       <p className="hint">Showing {filteredStaff.length} of {staff.length} staff members.</p>
       <div className="table-card compact-table"><table><thead><tr><th>Name</th><th>Email</th><th>Staff No.</th><th>SSNIT</th><th>Position</th><th>Department</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>{filteredStaff.map((row) => <tr key={row.id}><td>{row.full_name || '-'}</td><td>{row.email || '-'}</td><td>{row.staff_no || '-'}</td><td>{(row as any).ssnit_number || '-'}</td><td>{row.position || '-'}</td><td>{row.department || '-'}</td><td><span className="pill">{row.role}</span></td><td><span className={`pill status-${row.status || 'active'}`}>{row.status || 'active'}</span></td><td><div className="button-row"><button type="button" className="primary small-button" disabled={busy} onClick={() => startEdit(row)}>Edit</button>{row.status === 'left' ? <button type="button" className="primary small-button" disabled={busy || row.id === currentUserId} onClick={() => setStaffStatus(row, 'active')}>Restore</button> : <button type="button" className="danger small-button" disabled={busy || row.id === currentUserId} onClick={() => setStaffStatus(row, 'left')}>Mark Left</button>}<button type="button" className="danger small-button" disabled={busy || row.id === currentUserId} onClick={() => deleteStaff(row)}>{row.id === currentUserId ? 'Current Admin' : 'Delete'}</button></div></td></tr>)}</tbody></table></div>
       {filteredStaff.length === 0 && <div className="empty">No staff member matches your search.</div>}
-    </div>
+    </div>}
   </>;
 }
