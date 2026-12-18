@@ -63,7 +63,7 @@ export function CreditUnion() {
       const [{ data: rateRows, error: rateError }, staffResult] = await Promise.all([
         supabase.from('company_settings').select('key,value').like('key', 'credit_union_dividend_rate_%'),
         isAdmin
-          ? supabase.from('profiles').select('*').neq('status', 'left').order('full_name')
+          ? supabase.from('profiles').select('*').or('status.is.null,status.neq.left').order('full_name')
           : Promise.resolve({ data: [] as Profile[], error: null }),
       ]);
       if (!rateError) {
@@ -255,7 +255,7 @@ export function CreditUnion() {
     } finally { setBusy(false); }
   }
 
-  function exportCsv() { downloadCsv('credit-union-contributions.csv', records.map((row) => ({ member_type: row.member_type || 'staff', member: rowMemberName(row), position: row.staff?.position, month: row.contribution_month, number_of_shares: sharesFromRow(row), share_value: row.share_value || SHARE_VALUE, contribution_amount: row.amount, dividend_per_share: row.dividend_per_share, dividend_amount: row.dividend_amount, type: row.contribution_type, notes: row.notes, created_at: row.created_at }))); }
+  function exportCsv() { downloadCsv('credit-union-contributions.csv', records.map((row) => ({ member_type: row.member_type || 'staff', member: rowMemberName(row), staff_id: row.staff_id || '', external_name: row.external_name || '', position: row.staff?.position, month: row.contribution_month, number_of_shares: sharesFromRow(row), share_value: row.share_value || SHARE_VALUE, contribution_amount: row.amount, dividend_per_share: row.dividend_per_share, dividend_amount: row.dividend_amount, type: row.contribution_type, notes: row.notes, created_at: row.created_at }))); }
 
   const unlinkedGroups = useMemo(() => {
     if (!isAdmin) return [];
@@ -333,7 +333,7 @@ export function CreditUnion() {
     {message && <div className="status info">{message}</div>}
     {loading && <div className="status info" role="status">Loading contribution history...</div>}
     {loadError && <div className="status error" role="alert">Could not load contribution records: {loadError}. These figures must not be treated as a confirmed zero balance. <button type="button" className="secondary" onClick={() => load()}>Retry</button></div>}
-    <div className="grid four"><div className="metric-card"><span>{isAdmin ? 'Total Contributions' : 'My Total Contributions'}</span><strong>{money(total)}</strong></div><div className="metric-card"><span>Total Shares</span><strong>{totalShares.toFixed(2)}</strong></div><div className="metric-card"><span>{summaryYear} Dividend</span><strong>{annualTotalDividend === null ? 'Rate not set' : money(annualTotalDividend)}</strong></div><div className="metric-card"><span>This Month</span><strong>{money(monthTotal)}</strong></div></div>
+    <div className="grid four"><div className="metric-card"><span>{isAdmin ? 'Total Contributions' : 'My Total Contributions'}</span><strong>{loading ? 'Loading...' : loadError ? 'Unavailable' : records.length ? money(total) : 'No records'}</strong></div><div className="metric-card"><span>Total Shares</span><strong>{loading ? 'Loading...' : loadError ? 'Unavailable' : records.length ? totalShares.toFixed(2) : 'No records'}</strong></div><div className="metric-card"><span>{summaryYear} Dividend</span><strong>{loading ? 'Loading...' : loadError ? 'Unavailable' : records.length === 0 ? 'No records' : annualTotalDividend === null ? 'Rate not set' : money(annualTotalDividend)}</strong></div><div className="metric-card"><span>This Month</span><strong>{loading ? 'Loading...' : loadError ? 'Unavailable' : records.length ? money(monthTotal) : 'No records'}</strong></div></div>
     {isAdmin && <div className="panel form-grid"><h2>Excel Template Upload</h2><p className="hint">Download the template, enter amounts under JAN–DEC, and use the Year column for 2025 or 2026.</p><div className="grid three"><label>Default Year<input value={uploadYear} onChange={(e) => setUploadYear(e.target.value)} /></label><label>Dividend Per Share<input type="number" min="0" step="0.01" value={uploadDividendPerShare} onChange={(e) => setUploadDividendPerShare(e.target.value)} /></label><div className="button-row"><button type="button" className="primary" onClick={downloadTemplate}>Download App Template</button></div></div><label>Upload Filled Template<input type="file" accept=".xlsx,.xls,.csv" onChange={previewUpload} /></label>{uploadErrors.length > 0 && <div className="status error"><strong>Unmatched staff names:</strong> {uploadErrors.join(', ')}</div>}{uploadPreview.length > 0 && <div><div className="grid three"><div className="metric-card"><span>Preview Rows</span><strong>{uploadPreview.length}</strong></div><div className="metric-card"><span>Ready to Save</span><strong>{previewMatched}</strong></div><div className="metric-card"><span>Preview Total</span><strong>{money(previewTotal)}</strong></div></div><div className="button-row"><button className="primary" disabled={busy || previewMatched === 0} onClick={importPreview}>{busy ? 'Saving...' : 'Save Preview'}</button><button className="small-button" onClick={() => { setUploadPreview([]); setUploadErrors([]); }}>Clear Preview</button></div></div>}</div>}
     {isAdmin && <div className="panel form-grid" id="credit-union-reconcile">
       <div className="section-title-row">
@@ -414,15 +414,15 @@ export function CreditUnion() {
       </div>
       {!loading && !loadError && selectedSummaryRows.length === 0 && <p className="status info">No {summaryYear} contribution entries are linked to this account. Check the original contribution sheet and any records imported as external members before adding amounts.</p>}
       <div className="credit-dividend-summary-grid">
-        <div className="metric-card"><span>Opening Balance</span><strong>{money(annualSummary.broughtForward)}</strong></div>
-        <div className="metric-card"><span>Contributed in {summaryYear}</span><strong>{money(annualSummary.thisYear)}</strong></div>
+        <div className="metric-card"><span>Opening Balance</span><strong>{memberRecords.length ? money(annualSummary.broughtForward) : 'No records'}</strong></div>
+        <div className="metric-card"><span>Contributed in {summaryYear}</span><strong>{memberRecords.length ? money(annualSummary.thisYear) : 'No records'}</strong></div>
         <div className="metric-card"><span>November Excluded</span><strong>{money(annualSummary.novemberExcluded)}</strong></div>
         <div className="metric-card"><span>December Excluded</span><strong>{money(annualSummary.decemberExcluded)}</strong></div>
         <div className="metric-card"><span>Eligible Balance</span><strong>{money(annualSummary.eligibleContributions)}</strong></div>
-        <div className="metric-card"><span>Eligible Shares</span><strong>{annualSummary.eligibleShares.toFixed(2)}</strong></div>
-        <div className="metric-card"><span>{summaryYear} Dividend</span><strong>{annualSummary.dividend === null ? 'Rate not set' : money(annualSummary.dividend)}</strong></div>
+        <div className="metric-card"><span>Eligible Shares</span><strong>{memberRecords.length ? annualSummary.eligibleShares.toFixed(2) : 'No records'}</strong></div>
+        <div className="metric-card"><span>{summaryYear} Dividend</span><strong>{memberRecords.length === 0 ? 'No records' : annualSummary.dividend === null ? 'Rate not set' : money(annualSummary.dividend)}</strong></div>
       </div>
-      <button type="button" className="secondary" onClick={downloadDividendSummary}>Download Dividend Summary CSV</button>
+      <button type="button" className="secondary" disabled={!memberRecords.length || !!loadError} onClick={downloadDividendSummary}>Download Dividend Summary CSV</button>
       <div className="table-card compact-table">
         <table>
           <thead><tr><th>Month</th><th>Contribution</th><th>Eligibility</th></tr></thead>
