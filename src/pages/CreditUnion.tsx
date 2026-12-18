@@ -58,7 +58,12 @@ export function CreditUnion() {
     setLoading(true);
     setLoadError('');
     setMessage('');
-    const select = '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)';
+    // Staff only need their own contribution rows. Avoid a joined profile read:
+    // its extra permissions can make an otherwise valid contribution query fail.
+    // Database RLS still enforces that staff can read only their own records.
+    const select = isAdmin
+      ? '*, staff:profiles!credit_union_contributions_staff_id_fkey(full_name,email,position)'
+      : '*';
     try {
       const [{ data: rateRows, error: rateError }, staffResult] = await Promise.all([
         supabase.from('company_settings').select('key,value').like('key', 'credit_union_dividend_rate_%'),
@@ -97,7 +102,10 @@ export function CreditUnion() {
         if (batch.length < pageSize) break;
         if (offset >= 45000) throw new Error('More than 45,000 records found. Ask an administrator to review the contribution history before issuing dividends.');
       }
-      setRecords(allRows);
+      setRecords(isAdmin ? allRows : allRows.map(row => ({
+        ...row,
+        staff: { full_name: profile.full_name, email: profile.email, position: profile.position },
+      })));
       if (isAdmin) {
         setSummaryKey(prev => prev && allRows.some(row => rowMemberKey(row) === prev) ? prev : (allRows[0] ? rowMemberKey(allRows[0]) : ''));
       }
@@ -397,7 +405,7 @@ export function CreditUnion() {
         </label>
         <button className="primary" type="submit" disabled={busy}>Save Rate for {summaryYear}</button>
       </form>}
-      {!loading && !loadError && memberRecords.length === 0 && <p className="status info">No contribution records are linked to this staff account. This does not mean there was no contribution. An administrator should check historical entries and reconcile any external-member records with the correct staff account before entering duplicate amounts.</p>}
+      {!loading && !loadError && memberRecords.length === 0 && <p className="status info">No credit union records are visible to the signed-in account{!isAdmin ? ' (' + (profile?.full_name || profile?.email || 'Staff') + ')' : ''}. The records may exist in Supabase but be linked to another account ID, or hidden by the staff-read access policy. Ask the administrator to compare the contribution staff_id with the login account ID. Do not re-import existing records until the link is verified.</p>}
       <h3>Year-by-Year Contribution History</h3>
       <p className="hint">2025 and 2026 are shown separately. Year-end balance includes earlier years' contributions; it is not an additional payment.</p>
       <div className="grid two">
