@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
-import { getCurrentPosition } from '../lib/location';
+import { distanceInMeters, getCurrentPosition } from '../lib/location';
 import { downloadCsv } from '../lib/images';
 
 interface StaffMeeting {
@@ -67,6 +67,8 @@ export function MeetingAttendance() {
   const [errorMessage, setErrorMessage] = useState('');
   const [setupMissing, setSetupMissing] = useState(false);
   const [locationNotice, setLocationNotice] = useState('');
+  const [gpsResult, setGpsResult] = useState<{ accuracy: number; distance: number } | null>(null);
+  const [gpsBusy, setGpsBusy] = useState(false);
 
   const selected = useMemo(() => meetings.find(m => m.id === selectedId) || null, [meetings, selectedId]);
   const checkinByStaff = useMemo(() => new Map(checkins.map(row => [row.staff_id, row])), [checkins]);
@@ -78,9 +80,10 @@ export function MeetingAttendance() {
     if (!profile) return;
     setLoading(true);
     try {
-      let query = supabase.from('staff_meetings').select('*').order('starts_at', { ascending: false }).limit(100);
-      if (!admin) query = query.eq('active', true);
-      const { data, error } = await query;
+      // Keep closed and past meetings visible to staff so a previously scheduled
+      // meeting doesn't silently vanish from their phone.
+      const { data, error } = await supabase.from('staff_meetings')
+        .select('*').order('starts_at', { ascending: false }).limit(100);
       if (error) throw error;
       const rows = (data || []) as StaffMeeting[];
       setMeetings(rows);
@@ -133,6 +136,25 @@ export function MeetingAttendance() {
   }
 
   useEffect(() => { loadMeetings(); }, [profile?.id, admin]);
+  // iPhone users often return to a Home Screen web app without mounting it again.
+  // Refresh from Supabase when the app becomes visible, online or focused.
+  useEffect(() => {
+    if (!profile?.id) return;
+    const onVisible = () => { if (document.visibilityState === 'visible') void loadMeetings(); };
+    const onFocus = () => { if (document.visibilityState === 'visible') void loadMeetings(); };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    const channel = supabase.channel('staff-meeting-attendance-refresh')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_meetings' }, () => { void loadMeetings(); })
+      .subscribe();
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [profile?.id, admin]);
   useEffect(() => { loadRegister(selectedId); }, [selectedId, profile?.id, admin, setupMissing]);
 
   async function captureVenueGps() {
@@ -195,6 +217,30 @@ export function MeetingAttendance() {
     } finally { setBusy(false); }
   }
 
+  async function testMeetingGps() {
+    if (!selected || !profile) return;
+    setGpsBusy(true);
+    setGpsResult(null);
+    setErrorMessage('');
+    try {
+      const pos = await getCurrentPosition();
+      const distance = distanceInMeters(pos.latitude, pos.longitude, selected.latitude, selected.longitude);
+      setGpsResult({ accuracy: Math.round(pos.accuracy), distance });
+      if (pos.accuracy > 250) {
+        setErrorMessage('GPS accuracy is about ' + Math.round(pos.accuracy)
+          + 'm, which is too imprecise to verify this check-in. On iPhone, enable Precise Location for Safari Websites, then move near a window or outdoors and try again.');
+      } else if (distance > selected.radius_m) {
+        setErrorMessage('Your phone reports you are ' + distance + 'm from the saved meeting venue (allowed ' +
+          selected.radius_m + 'm). Ask the administrator to verify the venue GPS pin if you are physically there.');
+      } else {
+        setMessage('Your phone GPS is ready: estimated accuracy ' + Math.round(pos.accuracy) +
+          'm, about ' + distance + 'm from the venue. Tap Check In to record your arrival.');
+      }
+    } catch (error: any) {
+      setErrorMessage(error?.message || 'Location cannot be obtained. Check phone and website location permissions.');
+    } finally { setGpsBusy(false); }
+  }
+
   async function checkIn() {
     if (!selected || !profile || myCheckin) return;
     setBusy(true);
@@ -202,6 +248,16 @@ export function MeetingAttendance() {
     setErrorMessage('');
     try {
       const gps = await getCurrentPosition();
+      const distance = distanceInMeters(gps.latitude, gps.longitude, selected.latitude, selected.longitude);
+      setGpsResult({ accuracy: Math.round(gps.accuracy), distance });
+      if (gps.accuracy > 250) {
+        throw new Error('Your device reports GPS accuracy of about ' + Math.round(gps.accuracy) +
+          'm; the attendance database requires 250m or better. Enable Precise Location for Safari Websites and retry near a window or outdoors.');
+      }
+      if (distance > selected.radius_m) {
+        throw new Error('Your GPS position is about ' + distance + 'm from the saved venue, outside its ' +
+          selected.radius_m + 'm radius. If you are at the meeting, ask the administrator to verify the venue location and radius.');
+      }
       const { data, error } = await supabase.from('staff_meeting_checkins').insert({
         meeting_id: selected.id,
         staff_id: profile.id,
@@ -241,6 +297,22 @@ export function MeetingAttendance() {
     } finally { setBusy(false); }
   }
 
+  async function extendMeetingCheckin() {
+    if (!admin || !selected) return;
+    setBusy(true);
+    setErrorMessage('');
+    try {
+      const newEnd = new Date(Math.max(Date.now(), new Date(selected.ends_at).getTime()) + 60 * 60 * 1000).toISOString();
+      const { error } = await supabase.from('staff_meetings')
+        .update({ ends_at: newEnd, active: true }).eq('id', selected.id);
+      if (error) throw error;
+      setMessage('Check-in extended until ' + timeGhana(newEnd) + ' Ghana time. Ask staff to tap Refresh.');
+      await loadMeetings(selected.id);
+    } catch (error: any) {
+      setErrorMessage(error?.message || 'Unable to extend meeting check-in.');
+    } finally { setBusy(false); }
+  }
+
   function exportMeetingCsv() {
     if (!admin || !selected) return;
     const rows = staff.map(person => {
@@ -266,12 +338,21 @@ export function MeetingAttendance() {
         <h1>Meeting Attendance</h1>
         <p>Staff check in at the meeting venue using their own login and phone GPS. Date and check-in time are saved automatically.</p>
       </div>
-      <button type="button" className="secondary" disabled={loading || registerLoading || busy}
-        onClick={async () => { await loadMeetings(); await loadRegister(); }}>Refresh</button>
+      <div className="button-row">
+        <button type="button" className="secondary" disabled={loading || registerLoading || busy}
+          onClick={async () => { await loadMeetings(); await loadRegister(); }}>Refresh Meetings</button>
+        <button type="button" className="small-button" onClick={() => window.location.reload()}>Reload Latest App</button>
+      </div>
     </div>
 
     {message && <div className="status success" role="status">{message}</div>}
     {errorMessage && <div className="status error" role="alert">{errorMessage}</div>}
+    <div className="status info">
+      <strong>On iPhone:</strong> Open this page in Safari, sign in, and allow location access.
+      In Settings → Privacy &amp; Security → Location Services → Safari Websites, allow location while using
+      and turn on Precise Location. If the home-screen shortcut does not show Meeting Attendance,
+      open <strong>staff.mezzomaths.org/meeting-attendance</strong> directly in Safari and reload the app.
+    </div>}
 
     {admin && <form className="panel form-grid" onSubmit={createMeeting}>
       <h2>Create an In-Person Staff Meeting</h2>
@@ -302,7 +383,11 @@ export function MeetingAttendance() {
     <div className="panel form-grid">
       <h2>{admin ? 'Manage Meeting Attendance' : 'Check In to a Meeting'}</h2>
       {loading && <p className="hint">Loading meetings...</p>}
-      {!loading && meetings.length === 0 && !setupMissing && <p className="empty">No meetings available yet.</p>}
+      {!loading && meetings.length === 0 && !setupMissing && <div className="status info">
+        No meeting records are visible to this account. Tap Refresh Meetings to check again.
+        If the administrator can see a meeting but staff cannot, ask the administrator to verify the meeting's
+        database access policy.
+      </div>}}
       {meetings.length > 0 && <>
         <label>Select meeting
           <select value={selectedId} onChange={event => { setSelectedId(event.target.value); setMessage(''); setErrorMessage(''); }}>
@@ -321,17 +406,31 @@ export function MeetingAttendance() {
             <span><strong>Status:</strong> {meetingState(selected)}</span>
             {selected.description && <span>{selected.description}</span>}
           </div>
+          {selected && meetingState(selected) !== 'Open for check-in' && !myCheckin &&
+            <div className="status info">This meeting is visible, but check-in is {meetingState(selected).toLowerCase()}.
+              {admin ? ' You can reopen the meeting or extend its check-in window below.' :
+              ' Ask the meeting administrator to reopen or extend check-in if attendance is still being taken.'}
+            </div>}
           {myCheckin ? <p className="status success">
             Your attendance was recorded at <strong>{timeGhana(myCheckin.checked_in_at)}</strong> Ghana time,
             {myCheckin.distance_m}m from the venue.
           </p> : <p className="hint">Sign in with your personal staff account and enable location access. Your device must be inside the meeting radius when you check in.</p>}
-          <button className="primary" type="button" disabled={busy || !!myCheckin || meetingState(selected) !== 'Open for check-in'}
-            onClick={checkIn}>{busy ? 'Checking location...' : myCheckin ? 'Attendance Already Recorded' : 'Check In — Record My Arrival'}</button>
+          {!myCheckin && <div className="button-row">
+            <button type="button" className="secondary" disabled={gpsBusy || busy}
+              onClick={testMeetingGps}>{gpsBusy ? 'Checking GPS...' : 'Test My GPS & Location'}</button>
+          </div>}
+          {gpsResult && <p className="hint">Device accuracy: approximately {gpsResult.accuracy}m.
+            Distance to saved venue: approximately {gpsResult.distance}m (allowed radius: {selected.radius_m}m).</p>}
+          <button className="primary" type="button" disabled={busy || gpsBusy || !!myCheckin || meetingState(selected) !== 'Open for check-in'}
+            onClick={checkIn}>{busy ? 'Checking GPS and saving attendance...' : myCheckin ? 'Attendance Already Recorded' : 'Check In — Record My Arrival'}</button>
           {admin && <div className="button-row">
             <button type="button" className="secondary" disabled={busy} onClick={() => setMeetingActive(!selected.active)}>
               {selected.active ? 'Close This Meeting' : 'Reopen Meeting'}
             </button>
-          </div>}
+            <button type="button" className="secondary" disabled={busy} onClick={extendMeetingCheckin}>
+              Extend Check-In by 1 Hour
+            </button>
+          </div>
         </>}
       </>}
     </div>
