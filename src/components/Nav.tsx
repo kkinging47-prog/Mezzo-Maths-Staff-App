@@ -53,6 +53,7 @@ export function Nav() {
         {!supervisor && <NavLink to="/workbooks" className={itemClass}><BookOpen size={18}/> Workbooks</NavLink>}
         <NavLink to="/documents" className={itemClass}><MessageSquare size={18}/> Letters & Payslip</NavLink>
         <NavLink to="/meetings" className={itemClass}><Video size={18}/> Meetings</NavLink>
+        <NavLink to="/meeting-attendance" className={itemClass}><CalendarCheck size={18}/> Meeting Attendance</NavLink>
         {canOpenFinance && <NavLink to="/finance-admin" className={itemClass}><Landmark size={18}/> Finance Admin</NavLink>}
         {isAdmin && <NavLink to="/file-analyzer" className={itemClass}><FileSearch size={18}/> File Analyzer</NavLink>}
         {isAdmin && <NavLink to="/finance-access" className={itemClass}><ShieldCheck size={18}/> Finance Users</NavLink>}
