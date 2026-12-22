@@ -352,7 +352,7 @@ export function MeetingAttendance() {
       In Settings → Privacy &amp; Security → Location Services → Safari Websites, allow location while using
       and turn on Precise Location. If the home-screen shortcut does not show Meeting Attendance,
       open <strong>staff.mezzomaths.org/meeting-attendance</strong> directly in Safari and reload the app.
-    </div>}
+    </div>
 
     {admin && <form className="panel form-grid" onSubmit={createMeeting}>
       <h2>Create an In-Person Staff Meeting</h2>
@@ -387,7 +387,7 @@ export function MeetingAttendance() {
         No meeting records are visible to this account. Tap Refresh Meetings to check again.
         If the administrator can see a meeting but staff cannot, ask the administrator to verify the meeting's
         database access policy.
-      </div>}}
+      </div>}
       {meetings.length > 0 && <>
         <label>Select meeting
           <select value={selectedId} onChange={event => { setSelectedId(event.target.value); setMessage(''); setErrorMessage(''); }}>
