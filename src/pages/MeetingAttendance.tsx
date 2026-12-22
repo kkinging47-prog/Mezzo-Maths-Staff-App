@@ -430,7 +430,7 @@ export function MeetingAttendance() {
             <button type="button" className="secondary" disabled={busy} onClick={extendMeetingCheckin}>
               Extend Check-In by 1 Hour
             </button>
-          </div>
+          </div>}
         </>}
       </>}
     </div>
