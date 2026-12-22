@@ -119,6 +119,9 @@ CREATE TRIGGER validate_staff_meeting_checkin
   BEFORE INSERT ON public.staff_meeting_checkins
   FOR EACH ROW EXECUTE FUNCTION mezzo_private.validate_meeting_checkin();
 
+-- Tell PostgREST to pick up the new tables and policies promptly.
+NOTIFY pgrst, 'reload schema';
+
 -- Verify installation without creating attendance records.
 SELECT
   to_regclass('public.staff_meetings') IS NOT NULL AS meeting_table_ready,
