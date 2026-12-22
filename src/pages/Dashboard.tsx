@@ -86,6 +86,15 @@ export function Dashboard() {
   return <section>
     <div className="page-header"><div><h1>Company Dashboard</h1><p>Updates, announcements, attendance and staff comments.</p></div></div>
     <StatusMessage message={message} type="error" />
+    <div className="panel">
+      <div className="section-title-row">
+        <div>
+          <h2>Staff Meeting Attendance</h2>
+          <p className="hint">Attending a staff meeting? Open the meeting check-in page. On iPhone, enable Safari's Precise Location and use the Refresh Meetings button if the meeting is not visible.</p>
+        </div>
+        <Link to="/meeting-attendance" className="primary">Open Meeting Check-In</Link>
+      </div>
+    </div>
 
     {!isAdmin && !hasTimetable && <div className="status warning timetable-warning"><strong>Timetable needed.</strong><br />Please update your weekly school timetable. Your first week is deduction-free, but after that, attendance deductions can be created from your timetable days. <Link to="/timetable">Update timetable now</Link>.</div>}
 
