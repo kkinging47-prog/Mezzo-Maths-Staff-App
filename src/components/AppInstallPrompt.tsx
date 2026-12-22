@@ -12,25 +12,49 @@ export function AppInstallPrompt() {
   const [installEvent, setInstallEvent] = useState<any>(null);
   const [hidden, setHidden] = useState(() => localStorage.getItem('mezzo_install_prompt_closed') === 'yes');
   const [standalone, setStandalone] = useState(false);
+  const [updateReady, setUpdateReady] = useState(false);
   const android = useMemo(() => isAndroid(), []);
   const ios = useMemo(() => isIos(), []);
 
   useEffect(() => {
     setStandalone(window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true);
     const register = async () => {
-      if ('serviceWorker' in navigator) {
-        try { await navigator.serviceWorker.register('/sw.js'); } catch { /* service worker is optional */ }
-      }
+      if (!('serviceWorker' in navigator)) return;
+      try {
+        const registration = await navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' });
+        void registration.update().catch(() => undefined);
+        const refreshWorker = () => { if (document.visibilityState === 'visible') void registration.update().catch(() => undefined); };
+        window.addEventListener('focus', refreshWorker);
+        document.addEventListener('visibilitychange', refreshWorker);
+        return () => {
+          window.removeEventListener('focus', refreshWorker);
+          document.removeEventListener('visibilitychange', refreshWorker);
+        };
+      } catch { return undefined; }
     };
-    register();
+    let cleanupWorker: (() => void) | undefined;
+    void register().then(cleanup => { cleanupWorker = cleanup; });
+    const showUpdate = () => setUpdateReady(true);
+    navigator.serviceWorker?.addEventListener('controllerchange', showUpdate);
     const handler = (event: Event) => {
       event.preventDefault();
       setInstallEvent(event);
       setHidden(false);
     };
     window.addEventListener('beforeinstallprompt', handler as any);
-    return () => window.removeEventListener('beforeinstallprompt', handler as any);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handler as any);
+      navigator.serviceWorker?.removeEventListener('controllerchange', showUpdate);
+      cleanupWorker?.();
+    };
   }, []);
+
+  if (updateReady) return <div className="install-prompt" role="status">
+    <div><strong>Mezzo Staff has been updated</strong>
+      <span>Reload to see the latest meeting and attendance features.</span></div>
+    <button className="primary small-button" type="button"
+      onClick={() => window.location.reload()}>Reload App</button>
+  </div>;
 
   if (hidden || standalone) return null;
 
