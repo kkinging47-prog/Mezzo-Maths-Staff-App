@@ -14,6 +14,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { WeeklyReport } from './pages/WeeklyReport';
 import { Documents } from './pages/Documents';
 import { Meetings } from './pages/Meetings';
+import { MeetingAttendance } from './pages/MeetingAttendance';
 import { Timetable } from './pages/Timetable';
 import { SupervisorReport } from './pages/SupervisorReport';
 import { Marketing } from './pages/Marketing';
@@ -73,6 +74,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/birthday-cards" element={<ProtectedRoute adminOnly><BirthdayCards /></ProtectedRoute>} />
             <Route path="/documents" element={<Documents />} />
             <Route path="/meetings" element={<Meetings />} />
+            <Route path="/meeting-attendance" element={<MeetingAttendance />} />
             <Route path="/workbooks" element={<WorkbookOrders />} />
             <Route path="/report-summary" element={<ProtectedRoute adminOnly><ReportSummary /></ProtectedRoute>} />
             <Route path="/admin-documents" element={<ProtectedRoute adminOnly><AdminDocuments /></ProtectedRoute>} />
